@@ -801,7 +801,7 @@
   }
 
   function growTextBoxToFit(el) {
-    if (!el || !el.style.height) return;
+    if (!el) return;
     const extra = el.scrollHeight - el.clientHeight;
     if (extra > 1) {
       el.style.height = Math.ceil(parseFloat(getComputedStyle(el).height) + extra) + 'px';
