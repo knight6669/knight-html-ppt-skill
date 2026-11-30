@@ -53,6 +53,14 @@ New decks should ship with interactive editing enabled by default:
 - Do not load the editor in preview, presenter, or print contexts. Use
   `data-edit-lock="true"` for decorative or runtime-owned elements that should
   never be selected.
+- A lock also excludes every descendant. Never put `data-edit-lock="true"` on a
+  card, table, chart caption, metric panel, or other container whose text should
+  remain editable. Lock only the decorative child. For a custom content container
+  that should be selectable as one object, use `data-edit-group="true"`; its
+  child text remains individually selectable and editable on double-click.
+- Before delivery, enter V mode on representative slides and verify both a
+  metric/text item and a table cell can be selected. Check any author-added
+  `data-edit-lock` ancestors when clicks appear to do nothing.
 
 ## Install
 
@@ -242,8 +250,9 @@ Only after those are clear, scaffold the deck and start writing.
   When editing text, a selected text range plus toolbar B or Ctrl+B should toggle
   inline `<strong>` only for that range; outside text editing, Ctrl+B toggles
   bold for the whole selected element.
-  Use `data-edit-lock="true"` on decorative or runtime-owned elements that must
-  not be selected.
+  Use `data-edit-lock="true"` only on decorative or runtime-owned elements that
+  must not be selected; locked parents make all descendants uneditable. Mark
+  custom editable content groups with `data-edit-group="true"` instead.
 - **Use O as a full-screen thumbnail wall.** `O` should open a whole-page
   overview made from real slide thumbnails, automatically fitting rows/columns
   to the slide count so thumbnails fill the viewport. Avoid placeholder title

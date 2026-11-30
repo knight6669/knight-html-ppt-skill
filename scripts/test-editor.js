@@ -43,6 +43,7 @@ async function main() {
     .card { width: 420px; }
     .nested-wrap { position: relative; width: 520px; padding: 20px; margin-top: 18px; border: 1px solid rgba(0,0,0,.08); }
     .nested-wrap .lede { margin: 0; }
+    .custom-panel { width: 420px; padding: 20px; border: 1px solid rgba(0,0,0,.08); }
   </style>
 </head>
 <body>
@@ -53,6 +54,8 @@ async function main() {
     <p class="lede" id="partial-text">局部加粗能力测试</p>
     <div class="nested-wrap" id="nested-wrap"><p class="lede" id="nested-text">嵌套文本</p></div>
     <div class="card" id="card"><strong>42</strong><span>指标卡</span></div>
+    <div class="custom-panel" id="custom-panel" data-edit-group="true"><b id="group-bold">可编辑指标</b></div>
+    <div id="locked-decoration" data-edit-lock="true"><span id="locked-text">装饰文字</span></div>
     <div class="slide-fx" data-edit-lock="true"></div>
     <div class="deck-footer"><span>Footer</span><span class="slide-number" data-current="1" data-total="1"></span></div>
     <aside class="notes"><p>notes</p></aside>
@@ -127,6 +130,13 @@ async function main() {
 
   await page.click('#lede');
   assert(await page.evaluate(() => document.querySelector('#lede').hasAttribute('data-knight-edit-selected')), 'click should select lede text');
+
+  await page.locator('#custom-panel').click({ position: { x: 5, y: 5 } });
+  assert(await page.evaluate(() => document.querySelector('#custom-panel').hasAttribute('data-knight-edit-selected')), 'clicking group padding should select custom editable group');
+  await page.dblclick('#group-bold');
+  assert(await page.evaluate(() => document.querySelector('#group-bold').getAttribute('contenteditable') === 'true'), 'bold text inside custom group should be editable');
+  await page.click('#locked-text');
+  assert(await page.evaluate(() => !document.querySelector('#locked-text').hasAttribute('data-knight-edit-selected')), 'decorative locked child should stay excluded');
 
   await page.dblclick('#partial-text');
   await page.evaluate(() => {

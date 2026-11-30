@@ -53,6 +53,7 @@
     'p',
     'li',
     'span',
+    'b',
     'strong',
     'em',
     'small',
@@ -88,7 +89,8 @@
     '.image-vignette',
     '.two-pane',
     '.grid',
-    '.row'
+    '.row',
+    '[data-edit-group="true"]'
   ].join(',');
 
   const COLOR_SWATCHES = [
