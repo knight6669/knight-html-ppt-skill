@@ -154,6 +154,22 @@ body.knight-editor-active .knight-editor-toolbar {
   outline: none;
 }
 
+.knight-editor-line-height {
+  width: 52px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text-1, #111216);
+  font: 700 13px/1 var(--font-sans, system-ui, sans-serif);
+  outline: none;
+  cursor: pointer;
+}
+
+.knight-editor-line-height option {
+  color: #111216;
+  background: #fff;
+}
+
 .knight-editor-color-group {
   position: relative;
   display: inline-flex;

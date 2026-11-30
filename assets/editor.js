@@ -153,6 +153,10 @@
       '<span class="knight-editor-separator" aria-hidden="true"></span>',
       '<button class="knight-editor-button" data-editor-command="bold" type="button" title="加粗">B</button>',
       '<label class="knight-editor-field">字号 <input class="knight-editor-font-size" type="number" min="10" max="180" step="1" value="32"></label>',
+      '<label class="knight-editor-field">行距 <select class="knight-editor-line-height" title="行距">',
+      '<option value="">自动</option><option value="1">1.0</option><option value="1.2">1.2</option>',
+      '<option value="1.4">1.4</option><option value="1.5">1.5</option><option value="1.6">1.6</option>',
+      '<option value="1.8">1.8</option><option value="2">2.0</option></select></label>',
       '<div class="knight-editor-color-group">',
       '<button class="knight-editor-color-button" data-editor-action="color-menu" type="button" title="文字颜色">',
       '<span>颜色</span><i class="knight-editor-current-color" aria-hidden="true"></i>',
@@ -203,6 +207,7 @@
     toolbar.addEventListener('mousedown', stopUIEvent);
     toolbar.addEventListener('click', onToolbarClick);
     toolbar.querySelector('.knight-editor-font-size').addEventListener('change', onFontSizeChange);
+    toolbar.querySelector('.knight-editor-line-height').addEventListener('change', onLineHeightChange);
     toolbar.querySelector('.knight-editor-font-size').addEventListener('keydown', event => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -221,6 +226,7 @@
       modalBackdrop,
       status: toolbar.querySelector('.knight-editor-status'),
       sizeInput: toolbar.querySelector('.knight-editor-font-size'),
+      lineHeightSelect: toolbar.querySelector('.knight-editor-line-height'),
       colorInput: toolbar.querySelector('.knight-editor-color'),
       colorButton: toolbar.querySelector('.knight-editor-color-button'),
       colorMenu: toolbar.querySelector('.knight-editor-color-menu'),
@@ -296,6 +302,14 @@
       else exit();
       event.preventDefault();
       event.stopPropagation();
+      return;
+    }
+
+    if (state.editingText && key === 'Enter' && !mod && !event.altKey &&
+        nodeIsInside(state.editingText, event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      insertEditableLineBreak();
       return;
     }
 
@@ -781,8 +795,46 @@
 
   function onTextInput() {
     markDirty();
+    growTextBoxToFit(state.editingText);
     saveDraft();
     syncSelectionBox();
+  }
+
+  function growTextBoxToFit(el) {
+    if (!el || !el.style.height) return;
+    const extra = el.scrollHeight - el.clientHeight;
+    if (extra > 1) {
+      el.style.height = Math.ceil(parseFloat(getComputedStyle(el).height) + extra) + 'px';
+    }
+  }
+
+  function insertEditableLineBreak() {
+    const el = state.editingText;
+    const selection = window.getSelection();
+    if (!el || !selection || !selection.rangeCount ||
+        !nodeIsInside(el, selection.getRangeAt(0).commonAncestorContainer)) return;
+
+    // A <br> is a flex/grid item in editable labels, so turn the text box into
+    // a normal text flow before inserting a line break.
+    if (/^(inline-)?(flex|grid)$/.test(getComputedStyle(el).display)) {
+      el.style.display = 'block';
+    }
+
+    let inserted = false;
+    try { inserted = document.execCommand('insertLineBreak', false, null); }
+    catch (err) { /* Use a DOM range when the browser does not support this command. */ }
+    if (!inserted) {
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      const br = document.createElement('br');
+      range.insertNode(br);
+      range.setStartAfter(br);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+
+    onTextInput();
   }
 
   function placeCaretAtEnd(el) {
@@ -824,6 +876,10 @@
     const value = Math.max(10, Math.min(180, parseInt(ui.sizeInput.value, 10) || 14));
     ui.sizeInput.value = String(value);
     applyStyle('fontSize', value + 'px');
+  }
+
+  function onLineHeightChange() {
+    applyStyle('lineHeight', ui.lineHeightSelect.value);
   }
 
   function onColorChange() {
@@ -1015,6 +1071,7 @@
     }
     finishTextEdit();
     el.style[property] = value;
+    if (property === 'lineHeight') growTextBoxToFit(el);
     markDirty();
     recordState();
     syncToolbarFromSelection();
@@ -1024,16 +1081,18 @@
   function syncToolbarFromSelection() {
     const el = state.selected;
     const has = !!el;
-    ui.toolbar.querySelectorAll('[data-editor-command], [data-editor-align], .knight-editor-font-size, .knight-editor-color-button, .knight-editor-color')
+    ui.toolbar.querySelectorAll('[data-editor-command], [data-editor-align], .knight-editor-font-size, .knight-editor-line-height, .knight-editor-color-button, .knight-editor-color')
       .forEach(control => { control.disabled = !has; });
     if (!has) {
       closeColorMenu();
       ui.sizeInput.value = '32';
+      ui.lineHeightSelect.value = '';
       setCurrentColor('#111216');
       return;
     }
     const computed = getComputedStyle(el);
     ui.sizeInput.value = String(Math.round(parseFloat(computed.fontSize) || 32));
+    ui.lineHeightSelect.value = el.style.lineHeight || '';
     setCurrentColor(colorToHex(computed.color) || '#111216');
     const weight = parseInt(computed.fontWeight, 10) || 400;
     ui.toolbar.querySelector('[data-editor-command="bold"]').classList.toggle('is-active', weight >= 700);
