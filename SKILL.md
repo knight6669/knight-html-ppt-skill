@@ -37,8 +37,9 @@ New decks should ship with interactive editing enabled by default:
   `assets/editor.css` in the normal audience view.
 - Press `V` to enter or exit edit mode. Click common slide elements to select
   them, drag to move, drag handles to resize, and double-click text to edit.
-- The toolbar supports save, undo, redo, bold/unbold, font size, common color
-  swatches, custom color, and left/center/right alignment.
+- The toolbar supports save, undo, redo, bold/unbold, font size, line spacing,
+  common color swatches, custom color, and left/center/right alignment. Enter
+  inserts a persistent line break while editing text, including flex/grid labels.
 - Keyboard support: `Ctrl+B` toggles bold for the selected element, or only the
   selected text while text editing; `Ctrl+Z` undo, `Ctrl+Y` / `Ctrl+Shift+Z`
   redo, `Ctrl+S` save, and `Esc` prompts to save, discard, or continue editing

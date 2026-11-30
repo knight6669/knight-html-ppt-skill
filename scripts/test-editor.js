@@ -44,6 +44,7 @@ async function main() {
     .nested-wrap { position: relative; width: 520px; padding: 20px; margin-top: 18px; border: 1px solid rgba(0,0,0,.08); }
     .nested-wrap .lede { margin: 0; }
     .custom-panel { width: 420px; padding: 20px; border: 1px solid rgba(0,0,0,.08); }
+    .flex-caption { display: flex; align-items: center; width: 420px; height: 25px; margin: 8px 0; }
   </style>
 </head>
 <body>
@@ -52,6 +53,7 @@ async function main() {
     <h1 class="h1" id="title">原始标题</h1>
     <p class="lede" id="lede">原始说明文本</p>
     <p class="lede" id="partial-text">局部加粗能力测试</p>
+    <p class="flex-caption" id="flex-caption">单日处理记录总量</p>
     <div class="nested-wrap" id="nested-wrap"><p class="lede" id="nested-text">嵌套文本</p></div>
     <div class="card" id="card"><strong>42</strong><span>指标卡</span></div>
     <div class="custom-panel" id="custom-panel" data-edit-group="true"><b id="group-bold">可编辑指标</b></div>
@@ -137,6 +139,42 @@ async function main() {
   assert(await page.evaluate(() => document.querySelector('#group-bold').getAttribute('contenteditable') === 'true'), 'bold text inside custom group should be editable');
   await page.click('#locked-text');
   assert(await page.evaluate(() => !document.querySelector('#locked-text').hasAttribute('data-knight-edit-selected')), 'decorative locked child should stay excluded');
+
+  await page.dblclick('#flex-caption');
+  await page.evaluate(() => {
+    const el = document.querySelector('#flex-caption');
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二行');
+  const multiline = await page.evaluate(() => {
+    const el = document.querySelector('#flex-caption');
+    const last = el.lastChild;
+    const range = document.createRange();
+    range.selectNodeContents(last);
+    return {
+      html: el.innerHTML,
+      display: getComputedStyle(el).display,
+      height: el.getBoundingClientRect().height,
+      secondLineTop: range.getBoundingClientRect().top,
+      firstLineTop: el.getBoundingClientRect().top
+    };
+  });
+  assert(multiline.html.includes('<br>') && multiline.html.includes('第二行'), 'Enter should insert a persistent line break');
+  assert(multiline.display === 'block', 'flex text should become a normal text flow when a line break is added');
+  assert(multiline.secondLineTop > multiline.firstLineTop + 12, 'text after Enter should appear on a new line');
+  assert(multiline.height > 25, 'a fixed-height text box should grow to reveal the new line');
+  await page.keyboard.press('Escape');
+  await page.click('#flex-caption');
+  await page.selectOption('.knight-editor-line-height', '1.6');
+  assert(await page.evaluate(() => document.querySelector('#flex-caption').style.lineHeight) === '1.6', 'line spacing control should update the selected text block');
+  assert(await page.inputValue('.knight-editor-line-height') === '1.6', 'line spacing control should reflect the selected value');
 
   await page.dblclick('#partial-text');
   await page.evaluate(() => {
@@ -336,6 +374,7 @@ async function main() {
   await page.evaluate(() => window.KnightDeckEditor.save());
   const saved = await page.evaluate(() => window.__savedChunks.join(''));
   assert(saved.includes('编辑后的说明'), 'saved HTML should include edited text');
+  assert(saved.includes('第二行') && saved.includes('<br>') && saved.includes('line-height: 1.6'), 'saved HTML should preserve line breaks and line spacing');
   assert(saved.includes('data-knight-flow-placeholder-for'), 'saved HTML should keep invisible flow placeholders for moved flow elements');
   assert(!saved.includes('127.0.0.1'), 'saved HTML should not include local runtime asset URLs');
   assert(!saved.includes('data-page-navigator-style'), 'saved HTML should not include generated page navigator style');
