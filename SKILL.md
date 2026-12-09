@@ -36,7 +36,7 @@ New decks should ship with interactive editing enabled by default:
 - Include the current `assets/runtime.js`; it auto-loads `assets/editor.js` and
   `assets/editor.css` in the normal audience view.
 - Press `V` to enter or exit edit mode. Click common slide elements to select
-  them, drag to move, drag handles to resize, and double-click text to edit.
+  them, drag to move, drag handles to resize, and double-click text to edit. In native tables, click a header, data cell, or inline note to edit its text in place.
 - The toolbar supports save, undo, redo, bold/unbold, font size, line spacing,
   common color swatches, custom color, and left/center/right alignment. Enter
   inserts a persistent line break while editing text, including flex/grid labels.

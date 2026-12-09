@@ -57,6 +57,8 @@
     'strong',
     'em',
     'small',
+    'th',
+    'td',
     '.h1',
     '.h2',
     '.h3',
@@ -437,6 +439,11 @@
     }
 
     selectElement(editable);
+    if (event.button === 0 && editable.closest('td, th') && editable.matches(TEXT_SELECTOR)) {
+      startTextEdit(editable);
+      event.stopPropagation();
+      return;
+    }
     if (event.button === 0 && !state.editingText) {
       startDrag(event, editable);
       event.preventDefault();
