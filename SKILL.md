@@ -49,7 +49,8 @@ New decks should ship with interactive editing enabled by default:
   `contenteditable`, Arrow keys and Backspace must remain normal text-editing
   operations and must not trigger deck navigation.
 - Save and Ctrl+S preserve the source format. Local split decks can write back
-  to the original HTML after the user grants file access. On browsers without
+  to the original HTML after the user grants file access. Reuse the saved
+  file handle and renew access when needed. On browsers without
   file write support, download the HTML with its original asset references so
   it can be placed alongside the source. Standalone decks download a self-contained copy.
 - Do not load the editor in preview, presenter, or print contexts. Use

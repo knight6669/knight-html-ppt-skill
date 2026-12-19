@@ -432,6 +432,57 @@ async function main() {
   assert(await page.evaluate(() => window.__savePickerCount) === 1, 'the second save should reuse the source file handle');
   assert(fs.readFileSync(htmlPath, 'utf8').includes('font-size: 48px'), 'Ctrl+S should update the same HTML file');
 
+  await page.addInitScript(() => {
+    let granted = false;
+    window.__permissionRequests = 0;
+    const source = {
+      name: 'index.html',
+      queryPermission: async () => granted ? 'granted' : 'prompt',
+      requestPermission: async ({ mode }) => {
+        if (mode !== 'readwrite') throw new Error('Restore should request read and write permission');
+        window.__permissionRequests++;
+        granted = true;
+        return 'granted';
+      },
+      getFile: async () => {
+        if (!granted) throw new DOMException('Permission must be renewed first', 'NotAllowedError');
+        return new File([await window.readSourceFixture()], 'index.html');
+      },
+      createWritable: async () => {
+        let pending;
+        return {
+          write: async html => { pending = html; },
+          close: async () => { await window.writeSourceFixture(pending); window.__writeCount++; }
+        };
+      }
+    };
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, version) => {
+      if (name !== 'knight-html-ppt-source-files') return open(name, version);
+      const request = { result: {
+        close() {},
+        transaction() {
+          const transaction = {
+            objectStore: () => ({ get: () => ({ result: source }) })
+          };
+          window.__finishHandleLookup = () => transaction.oncomplete();
+          return transaction;
+        }
+      }};
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    };
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.KnightDeckEditor && window.__finishHandleLookup);
+  await page.keyboard.press('v');
+  await page.keyboard.press(primaryKey + '+s');
+  assert(await page.evaluate(() => window.__savePickerCount) === 0, 'Save should wait for the saved handle to load');
+  await page.evaluate(() => window.__finishHandleLookup());
+  await page.waitForFunction(() => window.__writeCount === 1);
+  assert(await page.evaluate(() => window.__permissionRequests) === 1, 'Save should renew access to the known file');
+  assert(await page.evaluate(() => window.__savePickerCount) === 0, 'restoring permission should not require a new file selection');
+
   await browser.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('editor tests passed');

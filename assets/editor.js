@@ -117,6 +117,13 @@
     !document.documentElement.hasAttribute('data-knight-standalone') &&
     /\.html?$/i.test(sourceName) && typeof window.showOpenFilePicker === 'function';
   let sourceHandle;
+  let sourcePickerLocation;
+  const sourceHandleReady = canWriteSource ? accessSourceHandle().then(handle => {
+    if (handle?.name === sourceName) {
+      sourceHandle = handle;
+      sourcePickerLocation = handle;
+    }
+  }) : Promise.resolve();
 
   const ui = buildUI();
   document.body.append(ui.toolbar, ui.selection, ui.actions, ui.inspector, ui.hover, ui.svgInput, ui.toast, ui.modalBackdrop);
@@ -125,11 +132,6 @@
   state.historyIndex = 0;
   updateToolbarState();
   maybeOfferDraftRestore();
-  if (canWriteSource) {
-    accessSourceHandle().then(handle => {
-      if (!state.saving && !sourceHandle && handle?.name === sourceName) sourceHandle = handle;
-    });
-  }
 
   window.KnightDeckEditor = {
     enter,
@@ -1706,11 +1708,21 @@
   }
 
   async function writeSourceHtml(html) {
+    await sourceHandleReady;
     let handle = sourceHandle;
-    if (!handle) {
+    if (handle) {
+      // A handle can survive reload even when its permission needs renewal.
+      const readWrite = { mode: 'readwrite' };
+      if (typeof handle.queryPermission === 'function' &&
+          await handle.queryPermission(readWrite) !== 'granted' &&
+          await handle.requestPermission(readWrite) !== 'granted') {
+        throw new DOMException('Write permission not granted', 'NotAllowedError');
+      }
+    } else {
       showToast('请选择当前打开的 ' + sourceName);
       [handle] = await window.showOpenFilePicker({
         id: 'knight-deck-source',
+        ...(sourcePickerLocation ? { startIn: sourcePickerLocation } : {}),
         types: [{ description: 'HTML 演示文稿', accept: { 'text/html': ['.html', '.htm'] } }]
       });
     }
@@ -1727,6 +1739,11 @@
       sourceHandle = null;
       throw new Error('所选文件与当前演示不匹配，请选择原 HTML 文件');
     }
+    let rememberHandle;
+    if (sourceHandle !== handle) {
+      sourcePickerLocation = sourceHandle = handle;
+      rememberHandle = accessSourceHandle(handle);
+    }
     const writable = await handle.createWritable();
     try {
       await writable.write(html);
@@ -1735,10 +1752,7 @@
       try { await writable.abort(); } catch (abortError) {}
       throw error;
     }
-    if (sourceHandle !== handle) {
-      sourceHandle = handle;
-      accessSourceHandle(handle);
-    }
+    await rememberHandle;
   }
 
   async function accessSourceHandle(handle) {
@@ -1747,7 +1761,8 @@
         const request = indexedDB.open('knight-html-ppt-source-files', 1);
         request.onupgradeneeded = () => request.result.createObjectStore('handles');
         request.onsuccess = () => resolve(request.result);
-        request.onerror = request.onblocked = () => reject(request.error);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error('File handle database is blocked'));
       });
       try {
         return await new Promise((resolve, reject) => {
