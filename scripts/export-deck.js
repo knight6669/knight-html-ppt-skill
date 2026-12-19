@@ -8,8 +8,8 @@ const { pack, readNetwork } = require('../assets/exporter');
 
 async function main() {
   const [input, format = 'single', output] = process.argv.slice(2);
-  if (!input || !['single', 'split', 'prepare'].includes(format) || (format === 'prepare' && output)) {
-    console.error('Usage: node scripts/export-deck.js path/to/index.html [single|split [output]|prepare]');
+  if (!input || !['single', 'prepare'].includes(format) || (format === 'prepare' && output)) {
+    console.error('Usage: node scripts/export-deck.js path/to/index.html [single [output.html] | prepare]');
     process.exitCode = 1;
     return;
   }
@@ -24,7 +24,7 @@ async function main() {
     console.log(resources);
     return;
   }
-  const target = path.resolve(output || source.replace(/\.html?$/i, '') + (format === 'single' ? '-single.html' : '-split.zip'));
+  const target = path.resolve(output || source.replace(/\.html?$/i, '') + '-single.html');
   if (source === target) throw new Error('Choose an output path different from the source HTML.');
   await fs.writeFile(target, payload);
   console.log(target);

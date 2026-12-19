@@ -212,76 +212,9 @@
     });
 
     if (single) return encoder.encode(output);
-    const resources = resourceScript(page, records);
-    if (mode === 'prepare') {
-      const prepared = html.slice(0, rootOffset) + setAttr(root, 'data-knight-export-assets', resourceHref) +
-        html.slice(rootOffset + root.length);
-      return { html: prepared, resourceName, resources };
-    }
-
-    const paths = [
-      { url: page, bytes: encoder.encode(output) },
-      { url: new URL(resourceHref, page), bytes: resources },
-      ...records.values()
-    ]
-      .filter(item => item.url.origin === page.origin);
-    const pathParts = paths.map(item => decodeURIComponent(item.url.pathname).split('/').slice(1));
-    let prefix = 0;
-    while (pathParts.every(parts => parts.length > prefix + 1 && parts[prefix] === pathParts[0][prefix])) prefix++;
-    const entries = new Map();
-    paths.forEach((item, i) => {
-      const name = pathParts[i].slice(prefix).join('/');
-      if (!entries.has(name)) entries.set(name, item.bytes);
-    });
-    return zip(entries);
-  }
-
-  function zip(entries) {
-    const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
-      for (let bit = 0; bit < 8; bit++) i = i & 1 ? 0xedb88320 ^ (i >>> 1) : i >>> 1;
-      return i;
-    });
-    const chunks = [];
-    const central = [];
-    let offset = 0;
-    let centralSize = 0;
-    for (const [name, bytes] of entries) {
-      const label = encoder.encode(name);
-      let crc = 0xffffffff;
-      for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
-      crc = (crc ^ 0xffffffff) >>> 0;
-      const local = new DataView(new ArrayBuffer(30));
-      local.setUint32(0, 0x04034b50, true);
-      local.setUint16(4, 20, true);
-      local.setUint16(6, 0x0800, true);
-      local.setUint16(12, 0x0021, true);
-      local.setUint32(14, crc, true);
-      local.setUint32(18, bytes.length, true);
-      local.setUint32(22, bytes.length, true);
-      local.setUint16(26, label.length, true);
-      const index = new DataView(new ArrayBuffer(46));
-      index.setUint32(0, 0x02014b50, true);
-      index.setUint16(4, 20, true);
-      new Uint8Array(index.buffer).set(new Uint8Array(local.buffer, 4, 26), 6);
-      index.setUint32(42, offset, true);
-      chunks.push(new Uint8Array(local.buffer), label, bytes);
-      central.push(new Uint8Array(index.buffer), label);
-      offset += 30 + label.length + bytes.length;
-      centralSize += 46 + label.length;
-    }
-    const end = new DataView(new ArrayBuffer(22));
-    end.setUint32(0, 0x06054b50, true);
-    end.setUint16(8, entries.size, true);
-    end.setUint16(10, entries.size, true);
-    end.setUint32(12, centralSize, true);
-    end.setUint32(16, offset, true);
-    const archive = new Uint8Array(offset + centralSize + 22);
-    let cursor = 0;
-    for (const bytes of [...chunks, ...central, new Uint8Array(end.buffer)]) {
-      archive.set(bytes, cursor);
-      cursor += bytes.length;
-    }
-    return archive;
+    const prepared = html.slice(0, rootOffset) + setAttr(root, 'data-knight-export-assets', resourceHref) +
+      html.slice(rootOffset + root.length);
+    return { html: prepared, resourceName, resources: resourceScript(page, records) };
   }
 
   async function readNetwork(url) {
@@ -295,7 +228,7 @@
     return;
   }
 
-  function installMenu() {
+  function installExportButton() {
     const ui = document.createElement('div');
     ui.className = 'knight-export';
     ui.setAttribute('data-knight-export-ui', '');
@@ -305,51 +238,26 @@
       '.knight-export button{font:inherit;color:inherit;cursor:pointer}' +
       '.knight-export .knight-export-trigger{opacity:0;display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid color-mix(in srgb,var(--text-1,#172238) 13%,transparent);background:color-mix(in srgb,var(--surface,#fff) 74%,transparent);color:var(--text-1,#172238);border-radius:8px;transition:opacity .16s,background .16s}' +
       '.knight-export:hover .knight-export-trigger{opacity:.72}' +
-      '.knight-export .knight-export-trigger:hover,.knight-export .knight-export-trigger:focus-visible,.knight-export[data-open] .knight-export-trigger{opacity:1;background:var(--surface,#fff);box-shadow:0 2px 8px #14254212}' +
+      '.knight-export .knight-export-trigger:hover,.knight-export .knight-export-trigger:focus-visible,.knight-export-trigger[aria-busy=true]{opacity:1;background:var(--surface,#fff);box-shadow:0 2px 8px #14254212}' +
+      '.knight-export-trigger[aria-busy=true]{cursor:wait}' +
       '.knight-export-trigger:focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:3px}' +
       '.knight-export-icon{position:relative;display:block;width:12px;height:13px;background:linear-gradient(currentColor,currentColor) center 1px/1px 7px no-repeat}' +
       '.knight-export-icon::before{content:"";position:absolute;left:4px;top:4px;width:4px;height:4px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)}' +
       '.knight-export-icon::after{content:"";position:absolute;inset:8px 0 0;border:1px solid currentColor;border-top:0;border-radius:0 0 2px 2px}' +
-      '@media(hover:none){.knight-export .knight-export-trigger{width:36px;height:36px;opacity:.72}.knight-export .knight-export-panel{top:51px}}' +
+      '@media(hover:none){.knight-export .knight-export-trigger{width:36px;height:36px;opacity:.72}.knight-export .knight-export-status{top:51px}}' +
       '@media(prefers-reduced-motion:reduce){.knight-export .knight-export-trigger{transition:none}}' +
-      '.knight-export-panel{position:absolute;top:43px;right:12px;width:236px;padding:7px;border:1px solid #c9d3e4;border-radius:13px;background:#fff;box-shadow:0 18px 48px #14254230}' +
-      '.knight-export-panel button{display:block;width:100%;border:0;background:#fff;border-radius:7px;text-align:left;padding:9px 10px}' +
-      '.knight-export-panel button:hover,.knight-export-panel button:focus-visible{background:#edf3fc}' +
-      '.knight-export-panel button:disabled{opacity:.55;cursor:wait}' +
-      '.knight-export-panel small,.knight-export-status{display:block;margin-top:3px;color:#4d607c}' +
-      '.knight-export-status{margin:5px 10px;overflow-wrap:anywhere}.knight-export-status:empty{display:none}' +
+      '.knight-export-status{position:absolute;top:43px;right:12px;width:max-content;max-width:min(248px,calc(100vw - 24px));padding:7px 10px;border-radius:8px;box-shadow:0 4px 18px #14254220;background:var(--surface,#fff);color:var(--text-1,#172238);overflow-wrap:anywhere;pointer-events:none}.knight-export-status:empty{display:none}' +
       '@media print{.knight-export{display:none}}' +
-      '</style><button class="knight-export-trigger" type="button" aria-label="导出" title="导出" aria-expanded="false" aria-controls="knight-export-panel">' +
+      '</style><button class="knight-export-trigger" type="button" aria-label="导出单文件 HTML" title="导出单文件 HTML">' +
       '<span class="knight-export-icon" aria-hidden="true"></span></button>' +
-      '<div id="knight-export-panel" class="knight-export-panel" hidden>' +
-      '<button type="button" data-format="single"><b>单文件 HTML</b><small>一个文件，离线演示和编辑</small></button>' +
-      '<button type="button" data-format="split"><b>分文件 ZIP</b><small>保留 HTML 与资源目录</small></button>' +
-      '<div class="knight-export-status" role="status"></div></div>';
+      '<div class="knight-export-status" role="status"></div>';
     document.body.appendChild(ui);
     const trigger = ui.querySelector('.knight-export-trigger');
-    const panel = ui.querySelector('.knight-export-panel');
     const status = ui.querySelector('[role=status]');
-    const buttons = [...panel.querySelectorAll('button')];
     let localSource;
     let preparedAssets;
-    let busy = false;
-
-    function setOpen(open) {
-      panel.hidden = !open;
-      trigger.setAttribute('aria-expanded', String(open));
-      ui.toggleAttribute('data-open', open);
-    }
-    trigger.addEventListener('click', () => setOpen(panel.hidden));
-    document.addEventListener('pointerdown', event => {
-      if (!busy && !ui.contains(event.target)) setOpen(false);
-    });
-    ui.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !busy) {
-        setOpen(false);
-        trigger.focus();
-      }
-      event.stopPropagation();
-    });
+    let statusTimer;
+    ui.addEventListener('keydown', event => event.stopPropagation());
 
     async function getLocalFile(directory, parts) {
       for (const name of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(name);
@@ -411,16 +319,16 @@
         };
         script.onerror = () => {
           script.remove();
-          reject(new Error('缺少导出资源文件。请完整解压分文件 ZIP，或重新准备导出资源。'));
+          reject(new Error('缺少导出资源文件。请将配套资源放在 HTML 同目录，或重新准备导出资源。'));
         };
         document.head.appendChild(script);
       });
     }
 
-    for (const button of buttons) button.addEventListener('click', async () => {
-      if (busy) return;
-      busy = true;
-      buttons.forEach(item => { item.disabled = true; });
+    trigger.addEventListener('click', async () => {
+      if (trigger.hasAttribute('aria-busy')) return;
+      trigger.setAttribute('aria-busy', 'true');
+      clearTimeout(statusTimer);
       try {
         if (location.protocol === 'file:' && !preparedAssets && !localSource) {
           const resource = document.documentElement.getAttribute('data-knight-export-assets');
@@ -436,21 +344,19 @@
         const clone = document.documentElement.cloneNode(true);
         clone.querySelectorAll('[data-knight-export-ui]').forEach(node => node.remove());
         const html = window.KnightDeckEditor?.serialize() || '<!DOCTYPE html>\n' + clone.outerHTML;
-        const format = button.dataset.format;
         const page = new URL(location.href);
         page.hash = '';
         page.search = '';
-        const payload = await pack(html, page, read, format);
+        const payload = await pack(html, page, read);
         const name = decodeURIComponent(page.pathname.split('/').pop()).replace(/\.html?$/i, '');
-        const url = URL.createObjectURL(new Blob([payload], {
-          type: format === 'single' ? 'text/html;charset=utf-8' : 'application/zip'
-        }));
+        const url = URL.createObjectURL(new Blob([payload], { type: 'text/html;charset=utf-8' }));
         const anchor = document.createElement('a');
         anchor.href = url;
-        anchor.download = name + (format === 'single' ? '-single.html' : '-split.zip');
+        anchor.download = name + '-single.html';
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status.textContent = '已生成下载';
+        status.textContent = '已生成 HTML';
+        statusTimer = setTimeout(() => { status.textContent = ''; }, 2200);
       } catch (error) {
         localSource = null;
         if (error.name === 'AbortError') status.textContent = '已取消导出';
@@ -458,11 +364,10 @@
           status.textContent = '浏览器未授权读取资源。请重新选择文件夹，或使用命令行导出。';
         } else status.textContent = error.message || '导出失败';
       } finally {
-        busy = false;
-        buttons.forEach(item => { item.disabled = false; });
+        trigger.removeAttribute('aria-busy');
       }
     });
   }
 
-  installMenu();
+  installExportButton();
 })();

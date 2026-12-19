@@ -419,8 +419,8 @@ Only after those are clear, scaffold the deck and start writing.
 
 ## Final QA before delivery
 
-- For split HTML, hover at the top right to open Export and choose standalone HTML or split ZIP. Split ZIP includes a resource script so the extracted deck can export directly from disk without a folder picker. Before delivering a loose split folder, run `node scripts/export-deck.js path/to/index.html prepare` and keep the generated resource script next to the entry HTML. Repeat preparation when local assets change.
-- For a fixed command, use `node scripts/export-deck.js path/to/index.html single output.html` or replace `single output.html` with `split output.zip`. Node 18 or newer is required for CLI export. Offline export embeds local fonts and uses system fallbacks for Google Fonts imports. Check the exported HTML itself in a browser.
+- Hover at the top right of the source deck and click Export to download a standalone HTML file. Before delivering a source folder, run `node scripts/export-deck.js path/to/index.html prepare` and keep the generated resource script next to the entry HTML. Repeat preparation when local assets change.
+- To create the standalone file from the command line, use `node scripts/export-deck.js path/to/index.html single output.html`. Node 18 or newer is required for CLI export. Offline export embeds local fonts and uses system fallbacks for Google Fonts imports. Check the exported HTML itself in a browser.
 
 Before handing off a finished HTML deck:
 
