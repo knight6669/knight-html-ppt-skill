@@ -259,20 +259,26 @@
     ui.setAttribute('data-knight-export-ui', '');
     ui.setAttribute('data-wheel-ignore', 'true');
     ui.innerHTML = '<style>' +
-      '.knight-export{position:fixed;z-index:10020;top:0;right:0;padding:14px;color:#172238;font:13px/1.4 system-ui,sans-serif}' +
+      '.knight-export{position:fixed;z-index:10020;top:0;right:0;padding:10px 12px 12px;color:#172238;font:13px/1.4 system-ui,sans-serif}' +
       '.knight-export button{font:inherit;color:inherit;cursor:pointer}' +
-      '.knight-export-trigger{opacity:0;display:flex;align-items:center;gap:9px;border:1px solid #c9d3e4;background:#fff;color:#172238;border-radius:10px;padding:8px 13px;box-shadow:0 8px 28px #14254226;transition:opacity .16s}' +
-      '.knight-export:hover .knight-export-trigger,.knight-export:focus-within .knight-export-trigger,.knight-export[data-open] .knight-export-trigger{opacity:1}' +
-      '@media(hover:none){.knight-export-trigger{opacity:1}}' +
-      '.knight-export-panel{position:absolute;top:56px;right:14px;width:236px;padding:7px;border:1px solid #c9d3e4;border-radius:13px;background:#fff;box-shadow:0 18px 48px #14254230}' +
+      '.knight-export .knight-export-trigger{opacity:0;display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid color-mix(in srgb,var(--text-1,#172238) 13%,transparent);background:color-mix(in srgb,var(--surface,#fff) 74%,transparent);color:var(--text-1,#172238);border-radius:8px;transition:opacity .16s,background .16s}' +
+      '.knight-export:hover .knight-export-trigger{opacity:.72}' +
+      '.knight-export .knight-export-trigger:hover,.knight-export .knight-export-trigger:focus-visible,.knight-export[data-open] .knight-export-trigger{opacity:1;background:var(--surface,#fff);box-shadow:0 2px 8px #14254212}' +
+      '.knight-export-trigger:focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:3px}' +
+      '.knight-export-icon{position:relative;display:block;width:12px;height:13px;background:linear-gradient(currentColor,currentColor) center 1px/1px 7px no-repeat}' +
+      '.knight-export-icon::before{content:"";position:absolute;left:4px;top:4px;width:4px;height:4px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)}' +
+      '.knight-export-icon::after{content:"";position:absolute;inset:8px 0 0;border:1px solid currentColor;border-top:0;border-radius:0 0 2px 2px}' +
+      '@media(hover:none){.knight-export .knight-export-trigger{width:36px;height:36px;opacity:.72}.knight-export .knight-export-panel{top:51px}}' +
+      '@media(prefers-reduced-motion:reduce){.knight-export .knight-export-trigger{transition:none}}' +
+      '.knight-export-panel{position:absolute;top:43px;right:12px;width:236px;padding:7px;border:1px solid #c9d3e4;border-radius:13px;background:#fff;box-shadow:0 18px 48px #14254230}' +
       '.knight-export-panel button{display:block;width:100%;border:0;background:#fff;border-radius:7px;text-align:left;padding:9px 10px}' +
       '.knight-export-panel button:hover,.knight-export-panel button:focus-visible{background:#edf3fc}' +
       '.knight-export-panel button:disabled{opacity:.55;cursor:wait}' +
       '.knight-export-panel small,.knight-export-status{display:block;margin-top:3px;color:#4d607c}' +
       '.knight-export-status{margin:5px 10px;overflow-wrap:anywhere}.knight-export-status:empty{display:none}' +
       '@media print{.knight-export{display:none}}' +
-      '</style><button class="knight-export-trigger" type="button" aria-expanded="false" aria-controls="knight-export-panel">' +
-      '<span aria-hidden="true">↓</span>导出</button>' +
+      '</style><button class="knight-export-trigger" type="button" aria-label="导出" title="导出" aria-expanded="false" aria-controls="knight-export-panel">' +
+      '<span class="knight-export-icon" aria-hidden="true"></span></button>' +
       '<div id="knight-export-panel" class="knight-export-panel" hidden>' +
       '<button type="button" data-format="single"><b>单文件 HTML</b><small>一个文件，离线演示和编辑</small></button>' +
       '<button type="button" data-format="split"><b>分文件 ZIP</b><small>保留 HTML 与资源目录</small></button>' +
