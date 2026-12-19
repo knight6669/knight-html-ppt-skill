@@ -48,9 +48,9 @@ New decks should ship with interactive editing enabled by default:
   turn pages when the user is not typing in text or using editor UI. Inside
   `contenteditable`, Arrow keys and Backspace must remain normal text-editing
   operations and must not trigger deck navigation.
-- Save uses the browser File System Access / save-as flow when available and
-  falls back to downloading the modified HTML. It must not depend on a local
-  save server.
+- Save and Ctrl+S download the edited deck as a standalone HTML file. The
+  browser's download settings determine where it goes. Run `prepare` on
+  source decks to make local saving work without choosing a resource folder.
 - Do not load the editor in preview, presenter, or print contexts. Use
   `data-edit-lock="true"` for decorative or runtime-owned elements that should
   never be selected.
@@ -79,7 +79,7 @@ One command, no build. Pure static HTML/CSS/JS with only CDN webfonts.
 - **27 CSS animations** (`assets/animations/animations.css`) via `data-anim`
 - **20 canvas FX animations** (`assets/animations/fx/*.js`) via `data-fx` — particle-burst, confetti-cannon, firework, starfield, matrix-rain, knowledge-graph (force-directed), neural-net (pulses), constellation, orbit-ring, galaxy-swirl, word-cascade, letter-explode, chain-react, magnetic-field, data-stream, gradient-blob, sparkle-trail, shockwave, typewriter-multi, counter-explosion
 - **Keyboard + wheel runtime** (`assets/runtime.js`) — arrows, mouse wheel, T (theme), A (anim), F/O/E, **S (presenter mode: magnetic-card popup with CURRENT / NEXT / SCRIPT / TIMER cards)**, **V (interactive edit mode)**, N (notes drawer), R (reset timer in presenter). The E-key page navigator is compact, token-based, and theme-aware.
-- **Interactive editor** (`assets/editor.js`, `assets/editor.css`) — auto-loaded by runtime in normal audience view. Press V to select, drag, resize, edit text, style text, undo/redo, and save edited HTML through the browser File System Access flow, with download fallback.
+- **Interactive editor** (`assets/editor.js`, `assets/editor.css`) — auto-loaded in normal audience view. Press V to select, drag, resize, edit and style text, undo/redo, and download the edited deck as standalone HTML.
 - **FX runtime** (`assets/animations/fx-runtime.js`) — auto-inits `[data-fx]` on slide enter, cleans up on leave
 - **Showcase decks** for themes / layouts / animations / full-decks gallery
 - **Headless Chrome render script** for PNG export
@@ -247,9 +247,8 @@ Only after those are clear, scaffold the deck and start writing.
 - **Interactive editing support.** Normal generated decks should allow V to enter
   edit mode. The editor supports selecting common text/cards/images, dragging,
   resizing, text editing, font size, color, bold/unbold, alignment, undo/redo, local
-  draft restore, and saving HTML. Save button and Ctrl+S use the browser save-as
-  / File System Access flow when available; if permission is unavailable, the
-  browser asks for a file or downloads a copy.
+  draft restore, and saving HTML. Save and Ctrl+S download a standalone copy
+  with `-edited` appended to the current file name.
   When editing text, a selected text range plus toolbar B or Ctrl+B should toggle
   inline `<strong>` only for that range; outside text editing, Ctrl+B toggles
   bold for the whole selected element.
@@ -448,7 +447,7 @@ Before handing off a finished HTML deck:
   slides while keeping the cooldown short enough to feel responsive.
 - Verify V-key edit mode: toolbar appears, click selects a common element,
   drag/resize work, double-click edits text, Ctrl+Z/Ctrl+Y undo/redo, Esc prompts
-  to save dirty changes, Ctrl+S uses browser save/另存为 or download fallback,
+  to save dirty changes, Ctrl+S downloads the standalone HTML directly,
   and saved HTML does not contain editor UI or transient selection attributes.
 - Verify edit-mode navigation isolation: after pressing `V`, with focus on the
   slide canvas rather than text/editor UI, ArrowRight and mouse wheel must still
@@ -565,7 +564,7 @@ A                                       cycle demo animation on current slide
 V                                       interactive edit mode
 Ctrl+B                                  toggle bold; in text editing, only affects selected text
 Ctrl+Z / Ctrl+Y                         undo / redo in edit mode
-Ctrl+S                                  save / save as HTML in edit mode
+Ctrl+S                                  download edited HTML in edit mode
 Esc in edit mode                        prompt to save, discard, or continue editing
 #/N in URL                              deep-link to slide N
 Esc                                     close all overlays

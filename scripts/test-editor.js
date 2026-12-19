@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { pack } = require('../assets/exporter');
 
 function requirePlaywright() {
   try {
@@ -73,27 +74,17 @@ async function main() {
 </body>
 </html>`, 'utf8');
 
+  const prepared = await pack(fs.readFileSync(htmlPath, 'utf8'), pathToFileURL(htmlPath), fs.promises.readFile, 'prepare');
+  fs.writeFileSync(htmlPath, prepared.html, 'utf8');
+  fs.writeFileSync(path.join(tmp, prepared.resourceName), prepared.resources);
+
   const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
   await page.addInitScript(() => {
-    window.__savedChunks = [];
     window.__savePickerCount = 0;
-    window.__writeCount = 0;
-    window.showSaveFilePicker = async () => ({
-      name: 'index.html',
-      createWritable: async () => ({
-        write: async chunk => {
-          window.__writeCount += 1;
-          if (chunk instanceof Blob) window.__savedChunks.push(await chunk.text());
-          else window.__savedChunks.push(String(chunk));
-        },
-        close: async () => {}
-      })
-    });
-    const originalPicker = window.showSaveFilePicker;
-    window.showSaveFilePicker = async (...args) => {
-      window.__savePickerCount += 1;
-      return originalPicker(...args);
+    window.showSaveFilePicker = window.showDirectoryPicker = () => {
+      window.__savePickerCount++;
+      throw new Error('Saving must not request a picker');
     };
   });
 
@@ -371,8 +362,13 @@ async function main() {
     style.textContent = '.page-navigator{display:block}';
     document.head.appendChild(style);
   });
-  await page.evaluate(() => window.KnightDeckEditor.save());
-  const saved = await page.evaluate(() => window.__savedChunks.join(''));
+  const [first] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => window.KnightDeckEditor.save())
+  ]);
+  const saved = fs.readFileSync(await first.path(), 'utf8');
+  assert(first.suggestedFilename() === 'index-edited.html', 'saved name should follow the current document name');
+  assert(saved.includes('data-knight-standalone="true"'), 'saved HTML should be self-contained');
   assert(saved.includes('编辑后的说明'), 'saved HTML should include edited text');
   assert(saved.includes('第二行') && saved.includes('<br>') && saved.includes('line-height: 1.6'), 'saved HTML should preserve line breaks and line spacing');
   assert(saved.includes('data-knight-flow-placeholder-for'), 'saved HTML should keep invisible flow placeholders for moved flow elements');
@@ -380,18 +376,15 @@ async function main() {
   assert(!saved.includes('data-page-navigator-style'), 'saved HTML should not include generated page navigator style');
   assert(!saved.includes('knight-editor-toolbar'), 'saved HTML should not include editor toolbar UI');
   assert(!saved.includes('data-knight-edit-selected'), 'saved HTML should not include transient selection markers');
-  const firstSaveStats = await page.evaluate(() => ({ pickers: window.__savePickerCount, writes: window.__writeCount }));
-  assert(firstSaveStats.pickers === 1, 'first save should ask for a file handle exactly once');
-  assert(firstSaveStats.writes === 1, 'first save should write once');
-
   await page.click('#title');
   await page.fill('.knight-editor-font-size', '48');
   await page.dispatchEvent('.knight-editor-font-size', 'change');
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+S' : 'Control+S');
-  await page.waitForFunction(() => window.__writeCount === 2);
-  const secondSaveStats = await page.evaluate(() => ({ pickers: window.__savePickerCount, writes: window.__writeCount }));
-  assert(secondSaveStats.pickers === 1, 'Ctrl+S should reuse the existing file handle without opening another picker');
-  assert(secondSaveStats.writes === 2, 'Ctrl+S should write the HTML through the existing file handle');
+  const [second] = await Promise.all([
+    page.waitForEvent('download'),
+    page.keyboard.press(process.platform === 'darwin' ? 'Meta+S' : 'Control+S')
+  ]);
+  assert(second.suggestedFilename() === 'index-edited.html', 'Ctrl+S should directly download an edited copy');
+  assert(await page.evaluate(() => window.__savePickerCount) === 0, 'neither save should open a picker');
 
   await browser.close();
   fs.rmSync(tmp, { recursive: true, force: true });

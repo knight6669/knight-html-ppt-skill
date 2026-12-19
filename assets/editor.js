@@ -17,8 +17,8 @@
     historyIndex: -1,
     idSeq: 1,
     drag: null,
-    fileHandle: null,
-    fileHandleReady: null,
+    saving: false,
+    editRevision: 0,
     savedTextRange: null,
     toastTimer: 0
   };
@@ -112,16 +112,12 @@
   ];
 
   const draftKey = 'knight-html-ppt-editor-draft:v1:' + location.pathname;
-  const fileHandleKey = 'file-handle:' + location.pathname;
-  const HANDLE_DB = 'knight-html-ppt-editor';
-  const HANDLE_STORE = 'file-handles';
 
   const ui = buildUI();
   document.body.append(ui.toolbar, ui.selection, ui.inspector, ui.hover, ui.svgInput, ui.toast, ui.modalBackdrop);
 
   state.history = [captureSlides()];
   state.historyIndex = 0;
-  state.fileHandleReady = restoreFileHandle();
   updateToolbarState();
   maybeOfferDraftRestore();
 
@@ -225,7 +221,7 @@
     modalBackdrop.innerHTML = [
       '<div class="knight-editor-modal" role="dialog" aria-modal="true" aria-labelledby="knight-editor-exit-title">',
       '<h2 id="knight-editor-exit-title">保存本次编辑？</h2>',
-      '<p>当前页面有未保存修改。保存会优先写出 HTML 文件；如果浏览器不支持，会自动下载一份新 HTML。</p>',
+      '<p>当前页面有未保存修改。保存会下载一份包含修改的单文件 HTML。</p>',
       '<div class="knight-editor-modal-actions">',
       '<button class="knight-editor-button" data-modal-action="discard" type="button">不保存</button>',
       '<button class="knight-editor-button" data-modal-action="cancel" type="button">继续编辑</button>',
@@ -454,7 +450,7 @@
     }
     if (action === 'save') {
       const result = await save();
-      if (result && result.cancelled) {
+      if (result.method !== 'download' || state.dirty) {
         closeModal(false);
         return;
       }
@@ -1398,6 +1394,7 @@
 
   function markDirty() {
     state.dirty = true;
+    state.editRevision++;
     setStatus('已修改，记得保存', 'dirty');
   }
 
@@ -1445,124 +1442,30 @@
   }
 
   async function save() {
+    if (state.saving) return { pending: true };
     finishTextEdit();
-    const html = serializeDocument();
-    const suggestedName = suggestedFileName();
-    if (state.fileHandleReady) {
-      try { await state.fileHandleReady; } catch (err) {}
-    }
+    state.saving = true;
+    const revision = state.editRevision;
+    setStatus('正在生成 HTML…');
     try {
-      let handle = state.fileHandle;
-      if (handle && !(await ensureWritePermission(handle, true))) {
-        handle = null;
-        state.fileHandle = null;
+      const html = serializeDocument();
+      let payload = html;
+      if (!document.documentElement.hasAttribute('data-knight-standalone')) {
+        const exporter = window.KnightDeckExport || await window.KnightDeckExportReady;
+        if (!exporter) throw new Error('导出组件未加载，请刷新后重试。');
+        payload = await exporter.buildHTML(html);
       }
-      if (handle || typeof window.showSaveFilePicker === 'function') {
-        handle = handle || await window.showSaveFilePicker({
-          suggestedName,
-          types: [{
-            description: 'HTML presentation',
-            accept: { 'text/html': ['.html'] }
-          }]
-        });
-        state.fileHandle = handle;
-        await rememberFileHandle(handle);
-        const writable = await handle.createWritable();
-        await writable.write(new Blob([html], { type: 'text/html;charset=utf-8' }));
-        await writable.close();
-        afterSave('已保存 HTML 文件');
-        return { method: 'file' };
-      }
-    } catch (err) {
-      if (err && err.name === 'AbortError') {
-        showToast('已取消保存');
-        return { cancelled: true };
-      }
-      showToast('无法直接写入文件，已改为下载 HTML');
-    }
-    downloadHtml(html, suggestedName);
-    afterSave('已下载修改后的 HTML');
-    return { method: 'download' };
-  }
-
-  async function restoreFileHandle() {
-    const handle = await readRememberedFileHandle();
-    if (!handle) return;
-    if (await ensureWritePermission(handle, false)) {
-      state.fileHandle = handle;
-      setStatus('已授权，Ctrl+S 覆盖', 'saved');
-    }
-  }
-
-  function openHandleDb() {
-    if (!('indexedDB' in window)) return Promise.resolve(null);
-    return new Promise(resolve => {
-      const req = indexedDB.open(HANDLE_DB, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(HANDLE_STORE)) db.createObjectStore(HANDLE_STORE);
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
-    });
-  }
-
-  async function readRememberedFileHandle() {
-    const db = await openHandleDb();
-    if (!db) return null;
-    return new Promise(resolve => {
-      const tx = db.transaction(HANDLE_STORE, 'readonly');
-      const req = tx.objectStore(HANDLE_STORE).get(fileHandleKey);
-      req.onsuccess = () => resolve(req.result && req.result.handle ? req.result.handle : null);
-      req.onerror = () => resolve(null);
-      tx.oncomplete = () => db.close();
-      tx.onabort = () => {
-        db.close();
-        resolve(null);
-      };
-    });
-  }
-
-  async function rememberFileHandle(handle) {
-    const db = await openHandleDb();
-    if (!db || !handle) return;
-    return new Promise(resolve => {
-      const tx = db.transaction(HANDLE_STORE, 'readwrite');
-      try {
-        tx.objectStore(HANDLE_STORE).put({ handle, updatedAt: Date.now() }, fileHandleKey);
-      } catch (err) {
-        try { tx.abort(); } catch (abortErr) {}
-        db.close();
-        resolve();
-        return;
-      }
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = tx.onabort = () => {
-        db.close();
-        resolve();
-      };
-    });
-  }
-
-  async function ensureWritePermission(handle, requestIfNeeded) {
-    if (!handle || typeof handle.createWritable !== 'function') return false;
-    const options = { mode: 'readwrite' };
-    try {
-      if (typeof handle.queryPermission === 'function') {
-        const current = await handle.queryPermission(options);
-        if (current === 'granted') return true;
-        if (!requestIfNeeded) return false;
-      }
-      if (requestIfNeeded && typeof handle.requestPermission === 'function') {
-        return await handle.requestPermission(options) === 'granted';
-      }
-      return true;
-    } catch (err) {
-      return false;
+      downloadHtml(payload, suggestedFileName());
+      if (state.editRevision === revision) afterSave('已下载修改后的 HTML');
+      else showToast('已下载刚才的版本，之后的修改待保存');
+      return { method: 'download' };
+    } catch (error) {
+      if (state.dirty) saveDraft();
+      setStatus(state.dirty ? '有未保存修改' : '保存失败', 'dirty');
+      showToast(error.message || '无法生成 HTML，请重试');
+      return { failed: true };
+    } finally {
+      state.saving = false;
     }
   }
 
@@ -1574,11 +1477,15 @@
   }
 
   function suggestedFileName() {
-    const title = (document.title || 'deck').trim()
+    const currentFile = location.pathname.split('/').pop();
+    const source = currentFile && /\.html?$/i.test(currentFile)
+      ? decodeURIComponent(currentFile).replace(/\.html?$/i, '')
+      : document.title || 'deck';
+    const title = source.trim()
       .replace(/[\\/:*?"<>|]+/g, '-')
       .replace(/\s+/g, '-')
       .slice(0, 80) || 'deck';
-    return /\.html?$/i.test(title) ? title : title + '.html';
+    return title.replace(/-edited$/i, '') + '-edited.html';
   }
 
   function downloadHtml(html, name) {

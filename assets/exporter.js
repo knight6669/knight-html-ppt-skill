@@ -256,6 +256,7 @@
     const status = ui.querySelector('[role=status]');
     let localSource;
     let preparedAssets;
+    let preparedAssetsLoading;
     let statusTimer;
     ui.addEventListener('keydown', event => event.stopPropagation());
 
@@ -325,29 +326,45 @@
       });
     }
 
+    async function buildHTML(html, { allowFolderPicker = false, onStatus = () => {} } = {}) {
+      if (location.protocol === 'file:' && !preparedAssets && !localSource) {
+        const resource = document.documentElement.getAttribute('data-knight-export-assets');
+        if (resource) {
+          onStatus('正在读取本地资源…');
+          preparedAssetsLoading ||= loadPreparedAssets(resource).finally(() => { preparedAssetsLoading = null; });
+          preparedAssets = await preparedAssetsLoading;
+        } else if (allowFolderPicker) {
+          onStatus('旧版演示需要选择资源文件夹。导出只读取文件，并在本地打包。');
+          localSource = await chooseLocalSource();
+        } else {
+          throw new Error('请先通过右上角导出单文件 HTML，再打开该文件编辑和保存。');
+        }
+      }
+      onStatus('正在生成 HTML…');
+      return pack(html, location.href, read);
+    }
+
+    window.KnightDeckExport = { buildHTML };
+
     trigger.addEventListener('click', async () => {
       if (trigger.hasAttribute('aria-busy')) return;
       trigger.setAttribute('aria-busy', 'true');
       clearTimeout(statusTimer);
       try {
-        if (location.protocol === 'file:' && !preparedAssets && !localSource) {
-          const resource = document.documentElement.getAttribute('data-knight-export-assets');
-          if (resource) {
-            status.textContent = '正在读取预备资源…';
-            preparedAssets = await loadPreparedAssets(resource);
-          } else {
-            status.textContent = '旧版演示需要选择资源文件夹。导出只读取文件，并在本地打包。';
-            localSource = await chooseLocalSource();
-          }
+        let html;
+        if (window.KnightDeckEditor) html = window.KnightDeckEditor.serialize();
+        else {
+          const clone = document.documentElement.cloneNode(true);
+          clone.querySelectorAll('[data-knight-export-ui]').forEach(node => node.remove());
+          html = '<!DOCTYPE html>\n' + clone.outerHTML;
         }
-        status.textContent = '正在打包…';
-        const clone = document.documentElement.cloneNode(true);
-        clone.querySelectorAll('[data-knight-export-ui]').forEach(node => node.remove());
-        const html = window.KnightDeckEditor?.serialize() || '<!DOCTYPE html>\n' + clone.outerHTML;
         const page = new URL(location.href);
         page.hash = '';
         page.search = '';
-        const payload = await pack(html, page, read);
+        const payload = await buildHTML(html, {
+          allowFolderPicker: true,
+          onStatus: message => { status.textContent = message; }
+        });
         const name = decodeURIComponent(page.pathname.split('/').pop()).replace(/\.html?$/i, '');
         const url = URL.createObjectURL(new Blob([payload], { type: 'text/html;charset=utf-8' }));
         const anchor = document.createElement('a');

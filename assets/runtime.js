@@ -85,6 +85,10 @@
     const script = document.createElement('script');
     script.src = new URL('exporter.js', src).href;
     script.setAttribute('data-knight-export-ui', '');
+    window.KnightDeckExportReady = new Promise(resolve => {
+      script.addEventListener('load', () => resolve(window.KnightDeckExport), { once: true });
+      script.addEventListener('error', () => resolve(null), { once: true });
+    });
     document.head.appendChild(script);
   }
 
