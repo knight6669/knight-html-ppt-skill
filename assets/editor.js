@@ -138,6 +138,7 @@
   deck.addEventListener('pointermove', updateHoverHint);
   deck.addEventListener('pointerleave', hideHoverHint);
   window.addEventListener('resize', syncSelectionBox);
+  window.addEventListener('resize', positionColorMenu);
   window.addEventListener('scroll', syncSelectionBox, true);
 
   function buildUI() {
@@ -161,13 +162,18 @@
       '<option value="1.4">1.4</option><option value="1.5">1.5</option><option value="1.6">1.6</option>',
       '<option value="1.8">1.8</option><option value="2">2.0</option></select></label>',
       '<div class="knight-editor-color-group">',
-      '<button class="knight-editor-color-button" data-editor-action="color-menu" type="button" title="文字颜色">',
+      '<button class="knight-editor-color-button" data-editor-action="color-menu" type="button" title="文字颜色" aria-expanded="false" aria-controls="knight-editor-color-panel">',
       '<span>颜色</span><i class="knight-editor-current-color" aria-hidden="true"></i>',
       '</button>',
-      '<div class="knight-editor-color-menu" role="menu" aria-label="文字颜色">',
+      '<div class="knight-editor-color-menu" id="knight-editor-color-panel" role="group" aria-label="文字颜色" hidden>',
+      '<div class="knight-editor-color-field" tabindex="0" role="group" aria-label="饱和度和明度，使用方向键微调"><i aria-hidden="true"></i></div>',
+      '<input class="knight-editor-color-hue" type="range" min="0" max="359" value="0" aria-label="色相">',
+      '<div class="knight-editor-color-entry"><label class="knight-editor-color-hex">',
+      '<i class="knight-editor-color-preview" aria-hidden="true"></i><span>HEX</span>',
+      '<input class="knight-editor-color" type="text" maxlength="7" spellcheck="false" autocomplete="off" value="#111216" aria-label="HEX 色值"></label>',
+      '<button class="knight-editor-color-apply" data-editor-action="apply-color" type="button">应用</button></div>',
       '<div class="knight-editor-color-title">常用颜色</div>',
       '<div class="knight-editor-color-grid">', colorSwatches, '</div>',
-      '<label class="knight-editor-color-custom">自定义 <input class="knight-editor-color" type="color" value="#111216"></label>',
       '</div>',
       '</div>',
       '<span class="knight-editor-separator" aria-hidden="true"></span>',
@@ -261,8 +267,19 @@
         onFontSizeChange();
       }
     });
-    toolbar.querySelector('.knight-editor-color').addEventListener('input', onColorChange);
-    toolbar.querySelector('.knight-editor-color').addEventListener('change', closeColorMenu);
+    const colorField = toolbar.querySelector('.knight-editor-color-field');
+    colorField.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      colorField.focus({ preventScroll: true });
+      colorField.setPointerCapture(event.pointerId);
+      updateColorPoint(event);
+    });
+    colorField.addEventListener('pointermove', event => {
+      if (colorField.hasPointerCapture(event.pointerId)) updateColorPoint(event);
+    });
+    toolbar.querySelector('.knight-editor-color-hue').addEventListener('input', onHueInput);
+    toolbar.querySelector('.knight-editor-color').addEventListener('input', onHexInput);
     modalBackdrop.addEventListener('pointerdown', stopUIEvent);
     modalBackdrop.addEventListener('click', onModalClick);
 
@@ -281,6 +298,9 @@
       sizeInput: toolbar.querySelector('.knight-editor-font-size'),
       lineHeightSelect: toolbar.querySelector('.knight-editor-line-height'),
       colorInput: toolbar.querySelector('.knight-editor-color'),
+      colorField,
+      colorHue: toolbar.querySelector('.knight-editor-color-hue'),
+      colorApply: toolbar.querySelector('.knight-editor-color-apply'),
       colorButton: toolbar.querySelector('.knight-editor-color-button'),
       colorMenu: toolbar.querySelector('.knight-editor-color-menu'),
       undoButton: toolbar.querySelector('[data-editor-action="undo"]'),
@@ -330,8 +350,19 @@
     }
 
     if (key === 'Escape' && isColorMenuOpen()) {
-      closeColorMenu();
+      closeColorMenu(true);
       event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (ui.colorMenu.contains(event.target)) {
+      if (event.target === ui.colorInput && key === 'Enter' && !mod) {
+        applyDraftColor();
+        event.preventDefault();
+      } else if (event.target === ui.colorField && !mod && moveColorPoint(key, event.shiftKey)) {
+        event.preventDefault();
+      }
       event.stopPropagation();
       return;
     }
@@ -462,6 +493,7 @@
   }
 
   async function showExitPrompt() {
+    closeColorMenu();
     ui.modalBackdrop.classList.add('is-open');
     return new Promise(resolve => {
       ui.modalResolve = resolve;
@@ -1105,6 +1137,7 @@
     if (action === 'undo') undo();
     if (action === 'redo') redo();
     if (action === 'color-menu') toggleColorMenu();
+    if (action === 'apply-color') applyDraftColor();
 
     const command = button.getAttribute('data-editor-command');
     if (command === 'bold') toggleBold();
@@ -1123,14 +1156,53 @@
     applyStyle('lineHeight', ui.lineHeightSelect.value);
   }
 
-  function onColorChange() {
-    applyColor(ui.colorInput.value, false);
+  function onHueInput() {
+    setDraftColor({ ...state.colorDraft, hue: Number(ui.colorHue.value) });
+  }
+
+  function updateColorPoint(event) {
+    const rect = ui.colorField.getBoundingClientRect();
+    setDraftColor({
+      ...state.colorDraft,
+      saturation: clampUnit((event.clientX - rect.left) / rect.width),
+      value: clampUnit(1 - (event.clientY - rect.top) / rect.height)
+    });
+  }
+
+  function moveColorPoint(key, coarse) {
+    const offset = {
+      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]
+    }[key];
+    if (!offset) return false;
+    const { hue, saturation, value } = state.colorDraft;
+    const step = coarse ? 0.1 : 0.01;
+    setDraftColor({
+      hue, saturation: clampUnit(saturation + offset[0] * step),
+      value: clampUnit(value + offset[1] * step)
+    });
+    return true;
+  }
+
+  function clampUnit(n) {
+    return Math.max(0, Math.min(1, n));
+  }
+
+  function onHexInput() {
+    const color = normalizeHex(ui.colorInput.value);
+    ui.colorInput.setAttribute('aria-invalid', String(!color));
+    ui.colorApply.disabled = !color;
+    if (color) setDraftColor(hexToHsv(color), false);
+  }
+
+  function applyDraftColor() {
+    const color = normalizeHex(ui.colorInput.value);
+    if (color) applyColor(color, true);
   }
 
   function applyColor(color, closeAfterApply) {
-    setCurrentColor(color);
-    applyStyle('color', color);
-    if (closeAfterApply) closeColorMenu();
+    if (!state.selected) return;
+    applyStyle(isSvgText(state.selected) ? 'fill' : 'color', color);
+    if (closeAfterApply) closeColorMenu(true);
   }
 
   function toggleColorMenu() {
@@ -1138,17 +1210,39 @@
       showToast('先选中一个元素');
       return;
     }
-    ui.colorMenu.classList.toggle('is-open');
-    ui.colorButton.setAttribute('aria-expanded', ui.colorMenu.classList.contains('is-open') ? 'true' : 'false');
+    if (isColorMenuOpen()) {
+      closeColorMenu(true);
+      return;
+    }
+    setDraftColor(hexToHsv(ui.colorButton.style.getPropertyValue('--current-color') || '#111216'));
+    ui.colorMenu.hidden = false;
+    ui.colorMenu.classList.add('is-open');
+    ui.toolbar.classList.add('is-color-open');
+    ui.colorButton.setAttribute('aria-expanded', 'true');
+    positionColorMenu();
   }
 
-  function closeColorMenu() {
+  function closeColorMenu(restoreFocus = false) {
+    if (restoreFocus && ui.colorMenu.contains(document.activeElement)) {
+      ui.colorButton.focus({ preventScroll: true });
+    }
+    ui.colorMenu.hidden = true;
     ui.colorMenu.classList.remove('is-open');
+    ui.toolbar.classList.remove('is-color-open');
     ui.colorButton.setAttribute('aria-expanded', 'false');
   }
 
   function isColorMenuOpen() {
     return ui.colorMenu && ui.colorMenu.classList.contains('is-open');
+  }
+
+  function positionColorMenu() {
+    if (!isColorMenuOpen()) return;
+    ui.colorMenu.style.setProperty('--panel-shift', '0px');
+    const { left, right, top } = ui.colorMenu.getBoundingClientRect();
+    const shift = Math.max(8 - left, Math.min(0, innerWidth - 8 - right));
+    ui.colorMenu.style.setProperty('--panel-shift', shift + 'px');
+    ui.colorMenu.style.maxHeight = Math.max(1, innerHeight - top - 8) + 'px';
   }
 
   function toggleBold() {
@@ -1334,7 +1428,7 @@
     const computed = getComputedStyle(el);
     ui.sizeInput.value = String(Math.round(parseFloat(computed.fontSize) || 32));
     ui.lineHeightSelect.value = el.style.lineHeight || '';
-    setCurrentColor(colorToHex(computed.color) || '#111216');
+    setCurrentColor(colorToHex(isSvgText(el) ? computed.fill : computed.color) || '#111216');
     const weight = parseInt(computed.fontWeight, 10) || 400;
     ui.toolbar.querySelector('[data-editor-command="bold"]').classList.toggle('is-active', weight >= 700);
     ui.toolbar.querySelectorAll('[data-editor-align]').forEach(button => {
@@ -1411,20 +1505,54 @@
 
   function setCurrentColor(color) {
     const value = normalizeHex(color) || '#111216';
-    ui.colorInput.value = value;
+    setDraftColor(hexToHsv(value));
     ui.colorButton.style.setProperty('--current-color', value);
     ui.toolbar.querySelectorAll('[data-editor-color]').forEach(button => {
-      button.classList.toggle('is-active', normalizeHex(button.getAttribute('data-editor-color')) === value);
+      const active = button.dataset.editorColor === value;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
     });
   }
 
   function normalizeHex(color) {
-    const value = String(color || '').trim().toLowerCase();
+    const value = '#' + String(color || '').trim().toLowerCase().replace(/^#/, '');
     const short = value.match(/^#([0-9a-f]{3})$/i);
     if (short) {
       return '#' + short[1].split('').map(ch => ch + ch).join('').toLowerCase();
     }
     return /^#[0-9a-f]{6}$/i.test(value) ? value : '';
+  }
+
+  function setDraftColor(hsv, updateInput = true) {
+    state.colorDraft = hsv;
+    const hex = hsvToHex(hsv);
+    ui.colorHue.value = Math.round(hsv.hue) % 360;
+    ui.colorMenu.style.setProperty('--picker-hue', hsv.hue);
+    ui.colorMenu.style.setProperty('--picker-s', (hsv.saturation * 100) + '%');
+    ui.colorMenu.style.setProperty('--picker-v', ((1 - hsv.value) * 100) + '%');
+    ui.colorMenu.style.setProperty('--picker-color', hex);
+    if (updateInput) ui.colorInput.value = hex.toUpperCase();
+    ui.colorInput.setAttribute('aria-invalid', 'false');
+    ui.colorApply.disabled = false;
+  }
+
+  function hexToHsv(hex) {
+    const [red, green, blue] = hex.slice(1).match(/../g).map(part => parseInt(part, 16) / 255);
+    const value = Math.max(red, green, blue);
+    const delta = value - Math.min(red, green, blue);
+    let sector = 0;
+    if (delta && value === red) sector = (green - blue) / delta;
+    else if (delta && value === green) sector = 2 + (blue - red) / delta;
+    else if (delta) sector = 4 + (red - green) / delta;
+    return { hue: (sector * 60 + 360) % 360, saturation: value ? delta / value : 0, value };
+  }
+
+  function hsvToHex({ hue, saturation, value }) {
+    const sector = hue / 60;
+    const c = value * saturation;
+    const x = c * (1 - Math.abs(sector % 2 - 1));
+    const rgb = [[c,x,0], [x,c,0], [0,c,x], [0,x,c], [x,0,c], [c,0,x]][Math.floor(sector)];
+    return '#' + rgb.map(n => Math.round((n + value - c) * 255).toString(16).padStart(2, '0')).join('');
   }
 
   function captureSlides() {

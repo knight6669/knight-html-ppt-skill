@@ -305,7 +305,7 @@ async function main() {
   await page.click('#lede');
   await page.click('.knight-editor-color-button');
   assert(await page.locator('.knight-editor-color-menu.is-open').isVisible(), 'color button should open the lightweight color palette');
-  assert(await page.locator('.knight-editor-color-custom input[type="color"]').count() === 1, 'color palette should keep one custom color entry');
+  assert(await page.locator('.knight-editor-color-menu input[type="color"]').count() === 0, 'color picker should stay inside the editor');
   await page.click('[data-editor-color="#2563eb"]');
   const selectedColor = await page.evaluate(() => ({
     color: getComputedStyle(document.querySelector('#lede')).color,
@@ -313,6 +313,18 @@ async function main() {
   }));
   assert(selectedColor.color === 'rgb(37, 99, 235)', 'palette swatch should apply the selected common color');
   assert(!selectedColor.menuOpen, 'palette should close after picking a common color');
+
+  await page.click('.knight-editor-color-button');
+  const colorPanel = page.getByRole('group', { name: '文字颜色' });
+  const hex = colorPanel.getByRole('textbox', { name: 'HEX 色值' });
+  await hex.fill('#oops');
+  assert(await colorPanel.getByRole('button', { name: '应用' }).isDisabled(), 'invalid hex cannot be applied');
+  await hex.fill('#C42A10');
+  assert(await page.locator('#lede').evaluate(el => getComputedStyle(el).color) === 'rgb(37, 99, 235)', 'editing the hex previews the draft without changing the slide');
+  await hex.press('Enter');
+  assert(await page.locator('#lede').evaluate(el => getComputedStyle(el).color) === 'rgb(196, 42, 16)', 'Enter should apply the hex color');
+  await page.keyboard.press(primaryKey + '+z');
+  assert(await page.locator('#lede').evaluate(el => getComputedStyle(el).color) === 'rgb(37, 99, 235)', 'undo should restore the previous color');
 
   const ledeBeforeDrag = await page.locator('#lede').boundingBox();
   const nestedWrapBeforeLedeDrag = await page.locator('#nested-wrap').boundingBox();

@@ -52,6 +52,8 @@ body.knight-editor-active .knight-editor-toolbar {
   pointer-events: auto;
 }
 
+.knight-editor-toolbar.is-color-open { z-index: 10005; }
+
 .knight-editor-toolbar::before {
   content: "编辑";
   display: inline-flex;
@@ -208,86 +210,194 @@ body.knight-editor-active .knight-editor-toolbar {
 }
 
 .knight-editor-current-color {
-  width: 22px;
-  height: 20px;
-  border: 1px solid color-mix(in srgb, var(--border-strong, rgba(0,0,0,.18)) 70%, transparent);
-  border-radius: 5px;
-  background:
-    linear-gradient(45deg, rgba(0,0,0,.12) 25%, transparent 25% 75%, rgba(0,0,0,.12) 75%) 0 0 / 8px 8px,
-    var(--current-color, #111216);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.32);
+  width: 16px;
+  height: 16px;
+  border: 1px solid color-mix(in srgb, var(--text-1, #111216) 16%, transparent);
+  border-radius: 4px;
+  background: var(--current-color, #111216);
 }
 
 .knight-editor-color-menu {
+  --picker-border: color-mix(in srgb, var(--text-1, #111216) 13%, transparent);
+  --picker-focus: var(--accent-2, #3b6cff);
   position: absolute;
-  top: calc(100% + 10px);
+  top: calc(100% + 8px);
   left: 0;
   z-index: 10004;
-  width: 238px;
+  width: min(270px, calc(100vw - 16px));
   padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--border-strong, rgba(0,0,0,.18)) 72%, var(--accent, #3b6cff) 28%);
-  border-radius: 8px;
-  background:
-    linear-gradient(180deg,
-      color-mix(in srgb, var(--surface, #fff) 96%, transparent),
-      color-mix(in srgb, var(--surface-2, #f4f5f7) 94%, transparent));
-  box-shadow: 0 20px 54px rgba(15, 23, 42, .2), 0 3px 12px rgba(15, 23, 42, .1);
-  backdrop-filter: blur(18px);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-6px) scale(.98);
-  transform-origin: 24px 0;
-  transition: opacity .14s ease, transform .14s cubic-bezier(.2,.85,.2,1);
+  overflow: auto;
+  border: 1px solid var(--picker-border);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  color: var(--text-1, #111216);
+  box-shadow: 0 10px 28px #10182826;
+  transform: translateX(var(--panel-shift, 0px));
 }
 
-.knight-editor-color-menu.is-open {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0) scale(1);
+.knight-editor-color-menu[hidden] { display: none; }
+
+.knight-editor-color-field {
+  position: relative;
+  height: 116px;
+  border-radius: 7px;
+  background: linear-gradient(to top, #000, transparent),
+    linear-gradient(to right, #fff, transparent),
+    hsl(var(--picker-hue, 0) 100% 50%);
+  cursor: crosshair;
+  touch-action: none;
 }
+
+.knight-editor-color-field i {
+  position: absolute;
+  top: clamp(5px, var(--picker-v, 50%), calc(100% - 5px));
+  left: clamp(5px, var(--picker-s, 50%), calc(100% - 5px));
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--picker-color, #111216);
+  box-shadow: 0 0 0 1px #10182880;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.knight-editor-color-hue {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 8px 0;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+.knight-editor-color-hue::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.knight-editor-color-hue::-moz-range-track {
+  height: 6px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.knight-editor-color-hue::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 14px;
+  margin-top: -4px;
+  border: 1px solid #1112164d;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.knight-editor-color-hue::-moz-range-thumb {
+  width: 8px;
+  height: 12px;
+  border: 1px solid #1112164d;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.knight-editor-color-entry {
+  display: flex;
+  gap: 7px;
+}
+
+.knight-editor-color-hex {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+  min-height: 33px;
+  padding: 0 8px;
+  border: 1px solid var(--picker-border);
+  border-radius: 6px;
+  color: var(--text-2, #55596a);
+  font: 600 10px/1 var(--font-mono, ui-monospace, monospace);
+}
+
+.knight-editor-color-hex:focus-within { border-color: var(--picker-focus); }
+
+.knight-editor-color-hex:has(input[aria-invalid="true"]) {
+  border-color: var(--bad, #bd3242);
+}
+
+.knight-editor-color-preview {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #10182826;
+  border-radius: 3px;
+  background: var(--picker-color, #111216);
+}
+
+.knight-editor-color {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1, #111216);
+  font: 600 12px/1 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .045em;
+  user-select: text;
+}
+
+.knight-editor-color-apply {
+  min-width: 50px;
+  padding: 0 10px;
+  border: 1px solid var(--picker-border);
+  border-radius: 6px;
+  background: var(--surface-2, #f3f6fa);
+  color: var(--text-1, #111216);
+  font: 650 12px/1 var(--font-sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+
+.knight-editor-color-apply:hover {
+  background: color-mix(in srgb, var(--picker-focus) 10%, var(--surface, #fff));
+}
+
+.knight-editor-color-apply:disabled { opacity: .45; cursor: default; }
 
 .knight-editor-color-title {
-  margin-bottom: 9px;
+  margin: 12px 0 7px;
   color: var(--text-2, #55596a);
-  font: 750 12px/1 var(--font-sans, system-ui, sans-serif);
+  font: 600 11px/1 var(--font-sans, system-ui, sans-serif);
 }
 
 .knight-editor-color-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .knight-editor-color-swatch {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 100%;
+  aspect-ratio: 1;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border-strong, rgba(0,0,0,.18)) 65%, transparent);
-  border-radius: 999px;
-  background:
-    linear-gradient(45deg, rgba(0,0,0,.1) 25%, transparent 25% 75%, rgba(0,0,0,.1) 75%) 0 0 / 8px 8px,
-    var(--swatch);
-  box-shadow: inset 0 0 0 2px rgba(255,255,255,.34), 0 2px 8px rgba(15,23,42,.1);
+  border: 1px solid var(--picker-border);
+  border-radius: 3px;
+  background: var(--swatch);
   cursor: pointer;
-  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease;
 }
 
-.knight-editor-color-swatch:hover,
-.knight-editor-color-swatch:focus-visible {
-  border-color: color-mix(in srgb, var(--accent, #3b6cff) 55%, var(--border, rgba(0,0,0,.1)));
-  box-shadow: inset 0 0 0 2px rgba(255,255,255,.4), 0 5px 14px rgba(15,23,42,.16);
-  outline: none;
-  transform: translateY(-1px);
+.knight-editor-color-swatch.is-active,
+.knight-editor-color-swatch:hover {
+  outline: 1px solid var(--picker-focus);
+  outline-offset: 1px;
 }
 
-.knight-editor-color-swatch.is-active::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border: 2px solid var(--accent, #3b6cff);
-  border-radius: inherit;
-  pointer-events: none;
+.knight-editor-color-menu :focus-visible:not(.knight-editor-color) {
+  outline: 2px solid var(--picker-focus);
+  outline-offset: 2px;
 }
 
 .knight-editor-color-swatch span {
@@ -296,30 +406,6 @@ body.knight-editor-active .knight-editor-toolbar {
   height: 1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
-}
-
-.knight-editor-color-custom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border, rgba(0,0,0,.1));
-  color: var(--text-2, #55596a);
-  font: 750 12px/1 var(--font-sans, system-ui, sans-serif);
-  white-space: nowrap;
-}
-
-.knight-editor-color {
-  width: 34px;
-  height: 28px;
-  padding: 2px;
-  border: 1px solid var(--border, rgba(0,0,0,.1));
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--surface, #fff);
-  cursor: pointer;
 }
 
 .knight-editor-status {

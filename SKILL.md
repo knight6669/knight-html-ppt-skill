@@ -38,7 +38,7 @@ New decks should ship with interactive editing enabled by default:
 - Press `V` to enter edit mode. Hover to see whether an object can be edited, single-click to select, and double-click or press Enter to edit. Drag objects and resize handles, or use the X/Y/W/H fields in Object Properties. The selection frame shows buttons to clone text or delete an object. Use Ctrl+C (Cmd+C on Mac) to clone selected text, or Delete to remove a selected object. Deleting a native table cell clears its contents and preserves the table.
 - Mark custom KPI values, captions, text blocks, or SVG `<text>` labels with `data-edit-text="true"`. Native table cells and headings are editable without markup. Keep `data-edit-lock="true"` for decoration.
 - The toolbar supports save, undo, redo, bold/unbold, font size, line spacing,
-  common color swatches, custom color, and left/center/right alignment. Enter
+  a color panel with swatches, a hue slider and HEX input, and left/center/right alignment. Enter
   inserts a persistent line break while editing text, including flex/grid labels.
 - Keyboard support: `Ctrl+B` toggles bold for the selected element, or only the
   selected text while text editing; `Ctrl+Z` undo, `Ctrl+Y` / `Ctrl+Shift+Z`
