@@ -59,6 +59,7 @@
     'small',
     'th',
     'td',
+    '[data-edit-text]:not([data-edit-text="false"])',
     '.h1',
     '.h2',
     '.h3',
@@ -116,7 +117,7 @@
   const HANDLE_STORE = 'file-handles';
 
   const ui = buildUI();
-  document.body.append(ui.toolbar, ui.selection, ui.toast, ui.modalBackdrop);
+  document.body.append(ui.toolbar, ui.selection, ui.inspector, ui.hover, ui.svgInput, ui.toast, ui.modalBackdrop);
 
   state.history = [captureSlides()];
   state.historyIndex = 0;
@@ -128,6 +129,7 @@
     enter,
     exit,
     save,
+    serialize: serializeDocument,
     undo,
     redo,
     isActive: () => state.active
@@ -136,6 +138,9 @@
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('dblclick', onDoubleClick, true);
+  document.addEventListener('knight-slide-change', clearSelection);
+  deck.addEventListener('pointermove', updateHoverHint);
+  deck.addEventListener('pointerleave', hideHoverHint);
   window.addEventListener('resize', syncSelectionBox);
   window.addEventListener('scroll', syncSelectionBox, true);
 
@@ -173,6 +178,7 @@
       '<button class="knight-editor-button" data-editor-align="left" type="button" title="左对齐">左</button>',
       '<button class="knight-editor-button" data-editor-align="center" type="button" title="居中">中</button>',
       '<button class="knight-editor-button" data-editor-align="right" type="button" title="右对齐">右</button>',
+      '<button class="knight-editor-button" data-editor-action="clone" type="button" title="复制一个独立文字对象" disabled>克隆</button>',
       '<span class="knight-editor-separator" aria-hidden="true"></span>',
       '<span class="knight-editor-status">按 V 进入编辑，Esc 退出</span>'
     ].join('');
@@ -189,6 +195,29 @@
 
     const toast = document.createElement('div');
     toast.className = 'knight-editor-toast knight-editor-ui';
+
+    const inspector = document.createElement('aside');
+    inspector.className = 'knight-editor-inspector knight-editor-ui';
+    inspector.hidden = true;
+    inspector.setAttribute('data-wheel-ignore', 'true');
+    inspector.setAttribute('aria-label', '对象属性');
+    inspector.innerHTML = '<b>对象属性</b><small>位置与尺寸 · px</small><div>' +
+      [['X','left'],['Y','top'],['宽','width'],['高','height']].map(([label, prop]) =>
+        '<label>' + label + '<input type="number" step="1" data-box="' + prop + '"></label>'
+      ).join('') + '</div>';
+    inspector.addEventListener('change', changeBox);
+
+    const hover = document.createElement('div');
+    hover.className = 'knight-editor-hover knight-editor-ui';
+    hover.hidden = true;
+    hover.setAttribute('aria-hidden', 'true');
+
+    const svgInput = document.createElement('input');
+    svgInput.className = 'knight-editor-svg-input knight-editor-ui';
+    svgInput.hidden = true;
+    svgInput.setAttribute('aria-label', '编辑 SVG 文字');
+    svgInput.setAttribute('data-wheel-ignore', 'true');
+    svgInput.addEventListener('blur', () => finishTextEdit());
 
     const modalBackdrop = document.createElement('div');
     modalBackdrop.className = 'knight-editor-modal-backdrop knight-editor-ui';
@@ -224,6 +253,10 @@
     return {
       toolbar,
       selection,
+      inspector,
+      hover,
+      svgInput,
+      cloneButton: toolbar.querySelector('[data-editor-action="clone"]'),
       toast,
       modalBackdrop,
       status: toolbar.querySelector('.knight-editor-status'),
@@ -250,6 +283,7 @@
   }
 
   function onKeyDown(event) {
+    if (event.target.closest?.('.knight-export')) return;
     const typingTarget = isTypingTarget(event.target);
     const key = String(event.key || '');
     const mod = event.ctrlKey || event.metaKey;
@@ -262,6 +296,20 @@
     }
 
     if (!state.active) return;
+
+    if (event.isComposing || event.keyCode === 229) return;
+    if (!typingTarget && !mod && !event.altKey && key.toLowerCase() === 'v') {
+      exit();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.target === ui.svgInput && (key === 'Enter' || key === 'Escape')) {
+      finishTextEdit(key === 'Escape');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
 
     if (key === 'Escape' && isColorMenuOpen()) {
       closeColorMenu();
@@ -316,6 +364,18 @@
     }
 
     if (typingTarget) {
+      if (key === 'Enter' && event.target.matches('.knight-editor-font-size, [data-box]')) {
+        event.target.blur();
+        event.preventDefault();
+      }
+      event.stopPropagation();
+      return;
+    }
+
+    if (!mod && !event.altKey && key === 'Enter' &&
+        !event.target.closest('.knight-editor-ui') && isTextEditable(state.selected)) {
+      startTextEdit(state.selected);
+      event.preventDefault();
       event.stopPropagation();
       return;
     }
@@ -439,12 +499,11 @@
     }
 
     selectElement(editable);
-    if (event.button === 0 && editable.closest('td, th') && editable.matches(TEXT_SELECTOR)) {
-      startTextEdit(editable);
-      event.stopPropagation();
-      return;
+    hideHoverHint();
+    if (event.button === 0) {
+      document.activeElement?.blur();
     }
-    if (event.button === 0 && !state.editingText) {
+    if (event.button === 0 && !isTableCell(editable)) {
       startDrag(event, editable);
       event.preventDefault();
     }
@@ -481,8 +540,34 @@
   }
 
   function isTextEditable(el) {
-    const text = (el.textContent || '').trim();
-    return !!text && el.matches(TEXT_SELECTOR);
+    return !!el && el.matches(TEXT_SELECTOR) &&
+      (el.namespaceURI !== 'http://www.w3.org/2000/svg' || isSvgText(el)) &&
+      (el.hasAttribute('data-edit-text') || !!el.textContent.trim());
+  }
+
+  function isSvgText(el) {
+    return el.namespaceURI === 'http://www.w3.org/2000/svg' && el.localName === 'text';
+  }
+
+  function isTableCell(el) {
+    return el.matches('th, td');
+  }
+
+  function updateHoverHint(event) {
+    if (!state.active || state.editingText || state.drag || event.pointerType === 'touch' ||
+        event.target.closest('.knight-editor-ui')) return hideHoverHint();
+    const el = findEditableElement(event.target);
+    if (!el && !isExcluded(event.target)) return hideHoverHint();
+    const locked = !el;
+    ui.hover.textContent = locked ? '已锁定' : isTextEditable(el) ? '可编辑 · 双击或 Enter' : '可选中 · 拖动调整';
+    ui.hover.classList.toggle('is-locked', locked);
+    ui.hover.hidden = false;
+    ui.hover.style.left = Math.max(4, Math.min(event.clientX + 14, innerWidth - ui.hover.offsetWidth - 8)) + 'px';
+    ui.hover.style.top = Math.max(4, Math.min(event.clientY + 18, innerHeight - ui.hover.offsetHeight - 8)) + 'px';
+  }
+
+  function hideHoverHint() {
+    ui.hover.hidden = true;
   }
 
   function selectElement(el) {
@@ -502,10 +587,12 @@
 
   function clearSelection() {
     finishTextEdit();
+    hideHoverHint();
     if (state.selected) state.selected.removeAttribute('data-knight-edit-selected');
     state.selected = null;
     document.body.classList.remove('knight-editor-has-selection');
     ui.selection.classList.remove('is-visible');
+    ui.inspector.hidden = true;
     syncToolbarFromSelection();
   }
 
@@ -516,11 +603,12 @@
   }
 
   function syncSelectionBox() {
-    if (!state.active || !state.selected || !document.body.contains(state.selected)) {
+    const el = state.selected;
+    if (!state.active || !el || !document.body.contains(el)) {
       ui.selection.classList.remove('is-visible');
       return;
     }
-    const rect = state.selected.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       ui.selection.classList.remove('is-visible');
       return;
@@ -530,6 +618,63 @@
     ui.selection.style.width = rect.width + 'px';
     ui.selection.style.height = rect.height + 'px';
     ui.selection.classList.add('is-visible');
+    ui.selection.classList.toggle('is-cell', isTableCell(el));
+    syncInspector(el);
+  }
+
+  function syncInspector(el) {
+    ui.inspector.hidden = !state.active;
+    const box = objectBox(el);
+    ui.inspector.querySelectorAll('[data-box]').forEach(input => {
+      input.disabled = isTableCell(el) && ['left', 'top'].includes(input.dataset.box);
+      if (document.activeElement !== input) input.value = Math.round(box[input.dataset.box]);
+    });
+  }
+
+  function objectBox(el) {
+    if (!isSvgText(el)) return readElementBox(el);
+    const rect = el.getBoundingClientRect();
+    const slide = el.closest('.slide').getBoundingClientRect();
+    return { left: rect.left - slide.left, top: rect.top - slide.top, width: rect.width, height: rect.height };
+  }
+
+  function changeBox(event) {
+    const el = state.selected;
+    const prop = event.target.dataset.box;
+    const value = event.target.valueAsNumber;
+    if (!el || !prop || !Number.isFinite(value)) return;
+    finishTextEdit();
+    const box = objectBox(el);
+    const next = { ...box, [prop]: ['width', 'height'].includes(prop) ? Math.max(1, value) : value };
+    if (isSvgText(el)) {
+      setSvgBox(el, box, next);
+    } else if (isTableCell(el)) {
+      if (prop === 'width' || prop === 'height') el.style[prop] = next[prop] + 'px';
+    } else {
+      freezeElement(el);
+      setElementBox(el, next);
+    }
+    markDirty();
+    recordState();
+    syncSelectionBox();
+    event.target.value = Math.round(objectBox(el)[prop]);
+  }
+
+  function setSvgBox(el, previous, next) {
+    const ctm = el.parentElement.getScreenCTM();
+    if (!ctm || !previous.width || !previous.height) return;
+    const parentMatrix = new DOMMatrix([ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f]);
+    const rect = el.getBoundingClientRect();
+    const transform = new DOMMatrix()
+      .translate(rect.left + next.left - previous.left, rect.top + next.top - previous.top)
+      .scale(next.width / previous.width, next.height / previous.height)
+      .translate(-rect.left, -rect.top);
+    const relative = parentMatrix.inverse().multiply(transform).multiply(parentMatrix);
+    const existing = el.transform.baseVal.consolidate()?.matrix;
+    const matrix = existing ? relative.multiply(new DOMMatrix([
+      existing.a, existing.b, existing.c, existing.d, existing.e, existing.f
+    ])) : relative;
+    el.setAttribute('transform', 'matrix(' + [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].join(' ') + ')');
   }
 
   function startDrag(event, el) {
@@ -549,7 +694,8 @@
 
   function startResize(event, handle) {
     const el = state.selected;
-    const box = freezeElement(el);
+    if (isTableCell(el)) return;
+    const box = isSvgText(el) ? objectBox(el) : freezeElement(el);
     state.drag = {
       type: 'resize',
       pointerId: event.pointerId,
@@ -573,19 +719,20 @@
 
     if (!drag.moved && Math.hypot(dx, dy) < 3) return;
     if (!drag.moved) {
-      drag.box = freezeElement(drag.el);
+      drag.box = isSvgText(drag.el) ? objectBox(drag.el) : freezeElement(drag.el);
       drag.moved = true;
     }
 
-    if (drag.type === 'drag') {
-      setElementBox(drag.el, {
+    const next = drag.type === 'drag' ? {
         left: drag.box.left + dx,
         top: drag.box.top + dy,
         width: drag.box.width,
         height: drag.box.height
-      });
+    } : nextResizeBox(drag.box, drag.handle, dx, dy);
+    if (isSvgText(drag.el)) {
+      setSvgBox(drag.el, objectBox(drag.el), next);
     } else {
-      setElementBox(drag.el, nextResizeBox(drag.box, drag.handle, dx, dy));
+      setElementBox(drag.el, next);
     }
     syncSelectionBox();
     markDirty();
@@ -761,7 +908,19 @@
 
   function startTextEdit(el) {
     finishTextEdit();
+    hideHoverHint();
     state.editingText = el;
+    if (isSvgText(el)) {
+      const rect = el.getBoundingClientRect();
+      ui.svgInput.value = el.textContent;
+      ui.svgInput.style.left = Math.max(8, Math.min(rect.left, innerWidth - 220)) + 'px';
+      ui.svgInput.style.top = Math.max(8, Math.min(rect.top, innerHeight - 45)) + 'px';
+      ui.svgInput.hidden = false;
+      ui.svgInput.focus();
+      ui.svgInput.select();
+      setStatus('Enter 确认 · Esc 取消');
+      return;
+    }
     el.setAttribute('contenteditable', 'true');
     el.setAttribute('spellcheck', 'false');
     el.setAttribute('data-knight-editing-text', 'true');
@@ -773,11 +932,21 @@
     setStatus('正在编辑文字，Esc 完成');
   }
 
-  function finishTextEdit() {
+  function finishTextEdit(cancel = false) {
     const el = state.editingText;
     if (!el) return;
+    state.editingText = null;
+    if (isSvgText(el)) {
+      const value = ui.svgInput.value;
+      ui.svgInput.hidden = true;
+      if (cancel !== true && value !== el.textContent) {
+        el.textContent = value;
+        markDirty();
+      }
+    }
     el.removeEventListener('paste', onPlainTextPaste);
     el.removeEventListener('input', onTextInput);
+    el.removeEventListener('blur', finishTextEdit);
     el.removeAttribute('contenteditable');
     el.removeAttribute('spellcheck');
     el.removeAttribute('data-knight-editing-text');
@@ -867,6 +1036,7 @@
     }
 
     const action = button.getAttribute('data-editor-action');
+    if (action === 'clone') cloneText();
     if (action === 'save') save();
     if (action === 'undo') undo();
     if (action === 'redo') redo();
@@ -1088,6 +1258,7 @@
   function syncToolbarFromSelection() {
     const el = state.selected;
     const has = !!el;
+    ui.cloneButton.disabled = !isTextEditable(el);
     ui.toolbar.querySelectorAll('[data-editor-command], [data-editor-align], .knight-editor-font-size, .knight-editor-line-height, .knight-editor-color-button, .knight-editor-color')
       .forEach(control => { control.disabled = !has; });
     if (!has) {
@@ -1106,6 +1277,44 @@
     ui.toolbar.querySelectorAll('[data-editor-align]').forEach(button => {
       button.classList.toggle('is-active', button.getAttribute('data-editor-align') === computed.textAlign);
     });
+  }
+
+  function cloneText() {
+    const el = state.selected;
+    if (!isTextEditable(el)) return;
+    finishTextEdit();
+    let clone;
+    if (isSvgText(el)) {
+      clone = el.cloneNode(true);
+      el.after(clone);
+      const box = objectBox(clone);
+      setSvgBox(clone, box, { ...box, left: box.left + 18, top: box.top + 18 });
+    } else {
+      const slide = el.closest('.slide');
+      const rect = el.getBoundingClientRect();
+      const stage = slide.getBoundingClientRect();
+      const computed = getComputedStyle(el);
+      clone = document.createElement('div');
+      clone.setAttribute('data-edit-text', 'true');
+      clone.append(...Array.from(el.childNodes, node => node.cloneNode(true)));
+      for (const prop of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing',
+        'lineHeight', 'textAlign', 'color', 'whiteSpace']) clone.style[prop] = computed[prop];
+      slide.append(clone);
+      Object.assign(clone.style, { position: 'absolute', margin: '0', zIndex: '21', boxSizing: 'border-box' });
+      setElementBox(clone, {
+        left: Math.max(0, Math.min(rect.left - stage.left + 18, stage.width - rect.width)),
+        top: Math.max(0, Math.min(rect.top - stage.top + 18, stage.height - rect.height)),
+        width: rect.width, height: rect.height
+      });
+    }
+    clone.removeAttribute('id');
+    clone.removeAttribute('data-knight-edit-id');
+    clone.removeAttribute('data-knight-edit-selected');
+    clone.querySelectorAll('[id]').forEach(child => child.removeAttribute('id'));
+    scrubTransient(clone);
+    selectElement(clone);
+    markDirty();
+    recordState();
   }
 
   function colorToHex(color) {
@@ -1393,6 +1602,7 @@
     clone.querySelectorAll([
       '.knight-editor-ui',
       '[data-knight-editor-asset]',
+      '[data-knight-export-ui]',
       '.progress-bar',
       '.notes-overlay',
       '.overview',

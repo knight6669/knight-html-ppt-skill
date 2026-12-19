@@ -26,7 +26,7 @@
   let loaded = 0;
   const total = FX_LIST.length;
   const ready = new Promise((resolve) => {
-    if (!total) return resolve();
+    if (!total || document.documentElement.hasAttribute('data-knight-standalone')) return resolve();
     FX_LIST.forEach((name) => {
       const s = document.createElement('script');
       s.src = base + name + '.js';

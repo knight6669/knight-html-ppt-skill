@@ -50,6 +50,7 @@
   function ready(fn){ if(document.readyState!='loading')fn(); else document.addEventListener('DOMContentLoaded',fn);}
 
   function loadDeckEditorAssets() {
+    if (document.documentElement.hasAttribute('data-knight-standalone')) return;
     if (window.KnightDeckEditor || window.__knightDeckEditorLoading) return;
     if (getPreviewIdx() >= 0 || getQueryParam('presenter') === '1') return;
     if (window.matchMedia && window.matchMedia('print').matches) return;
@@ -74,6 +75,23 @@
       script.addEventListener('error', () => { window.__knightDeckEditorLoading = false; });
       document.head.appendChild(script);
     }
+  }
+
+  function loadDeckExporter() {
+    if (document.documentElement.hasAttribute('data-knight-standalone') ||
+        document.querySelector('script[data-knight-export-ui]')) return;
+    const src = runtimeScript && runtimeScript.src;
+    if (!src) return;
+    const script = document.createElement('script');
+    script.src = new URL('exporter.js', src).href;
+    script.setAttribute('data-knight-export-ui', '');
+    document.head.appendChild(script);
+  }
+
+  function themeHref(name, base) {
+    const embedded = document.getElementById('knight-embedded-theme-urls');
+    if (embedded) return JSON.parse(embedded.textContent)[name] || '';
+    return base + name + '.css';
   }
 
   /* ========== Parse URL for preview-only mode ==========
@@ -239,7 +257,8 @@
             link.id = 'theme-link';
             document.head.appendChild(link);
           }
-          link.href = previewThemeBase + e.data.name + '.css';
+          const href = themeHref(e.data.name, previewThemeBase);
+          if (href) link.href = href;
           document.documentElement.setAttribute('data-theme', e.data.name);
         }
       });
@@ -1251,7 +1270,10 @@
     /* ===== navigation ===== */
     function go(n, fromRemote){
       n = Math.max(0, Math.min(total-1, n));
-      if (n !== idx) hideAudienceLaser();
+      if (n !== idx) {
+        hideAudienceLaser();
+        document.dispatchEvent(new Event('knight-slide-change'));
+      }
       slides.forEach((s,i) => {
         s.classList.toggle('is-active', i===n);
         s.classList.toggle('is-prev', i<n);
@@ -2366,7 +2388,8 @@
         link.id = 'theme-link';
         document.head.appendChild(link);
       }
-      link.href = themeBase + name + '.css';
+      const href = themeHref(name, themeBase);
+      if (href) link.href = href;
       root.setAttribute('data-theme', name);
       const ind = document.querySelector('.theme-indicator');
       if (ind) ind.textContent = name;
@@ -2404,6 +2427,7 @@
     }
 
     document.addEventListener('keydown', function (e) {
+      if (e.target.closest?.('.knight-export')) return;
       if (shouldBlockDeckNavigationForEditor(e)) return;
       if (e.metaKey||e.ctrlKey||e.altKey) return;
       switch (e.key) {
@@ -2431,5 +2455,6 @@
     fromHash();
     go(idx);
     loadDeckEditorAssets();
+    loadDeckExporter();
   });
 })();

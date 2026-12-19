@@ -35,8 +35,8 @@ New decks should ship with interactive editing enabled by default:
 
 - Include the current `assets/runtime.js`; it auto-loads `assets/editor.js` and
   `assets/editor.css` in the normal audience view.
-- Press `V` to enter or exit edit mode. Click common slide elements to select
-  them, drag to move, drag handles to resize, and double-click text to edit. In native tables, click a header, data cell, or inline note to edit its text in place.
+- Press `V` to enter edit mode. Hover to see whether an object can be edited, single-click to select, and double-click or press Enter to edit. Drag objects and resize handles, or use the X/Y/W/H fields in Object Properties. The toolbar's Clone button duplicates selected text as an independent object.
+- Mark custom KPI values, captions, text blocks, or SVG `<text>` labels with `data-edit-text="true"`. Native table cells and headings are editable without markup. Keep `data-edit-lock="true"` for decoration.
 - The toolbar supports save, undo, redo, bold/unbold, font size, line spacing,
   common color swatches, custom color, and left/center/right alignment. Enter
   inserts a persistent line break while editing text, including flex/grid labels.
@@ -418,6 +418,9 @@ Only after those are clear, scaffold the deck and start writing.
   reveal background graphics differently.
 
 ## Final QA before delivery
+
+- For split HTML, hover at the top right to open Export and choose standalone HTML or split ZIP. When opening a split deck from disk, select the folder containing the entry HTML and all assets when prompted. This folder access stays local.
+- For a fixed command, use `node scripts/export-deck.js path/to/index.html single output.html` or replace `single output.html` with `split output.zip`. Node 18 or newer is required for CLI export. Offline export embeds local fonts and uses system fallbacks for Google Fonts imports. Check the exported HTML itself in a browser.
 
 Before handing off a finished HTML deck:
 
