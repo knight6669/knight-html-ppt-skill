@@ -419,7 +419,7 @@ Only after those are clear, scaffold the deck and start writing.
 
 ## Final QA before delivery
 
-- For split HTML, hover at the top right to open Export and choose standalone HTML or split ZIP. When opening a split deck from disk in Edge or Chrome, choose the folder containing the entry HTML and assets in the read-only directory picker. Only referenced assets are read. If the browser does not support the picker, use the CLI.
+- For split HTML, hover at the top right to open Export and choose standalone HTML or split ZIP. Split ZIP includes a resource script so the extracted deck can export directly from disk without a folder picker. Before delivering a loose split folder, run `node scripts/export-deck.js path/to/index.html prepare` and keep the generated resource script next to the entry HTML. Repeat preparation when local assets change.
 - For a fixed command, use `node scripts/export-deck.js path/to/index.html single output.html` or replace `single output.html` with `split output.zip`. Node 18 or newer is required for CLI export. Offline export embeds local fonts and uses system fallbacks for Google Fonts imports. Check the exported HTML itself in a browser.
 
 Before handing off a finished HTML deck:

@@ -21,12 +21,33 @@
   }
 
   function dataURL(bytes, mime) {
-    if (typeof Buffer !== 'undefined') return 'data:' + mime + ';base64,' + Buffer.from(bytes).toString('base64');
+    return 'data:' + mime + ';base64,' + encodeBase64(bytes);
+  }
+
+  function encodeBase64(bytes) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
     const chunks = [];
     for (let i = 0; i < bytes.length; i += 8192) {
       chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
     }
-    return 'data:' + mime + ';base64,' + btoa(chunks.join(''));
+    return btoa(chunks.join(''));
+  }
+
+  function relativeAssetPath(page, asset) {
+    const base = new URL('.', page).pathname.split('/').slice(0, -1);
+    const parts = asset.pathname.split('/');
+    let common = 0;
+    while (common < base.length && base[common] === parts[common]) common++;
+    return '../'.repeat(base.length - common) + parts.slice(common).join('/');
+  }
+
+  function resourceScript(page, records) {
+    const assets = Object.create(null);
+    for (const { url, bytes } of records.values()) {
+      if (url.origin === page.origin) assets[relativeAssetPath(page, url)] = encodeBase64(bytes);
+    }
+    return encoder.encode('/* Generated from the deck assets. */\nwindow.KnightExportResources = ' +
+      JSON.stringify(assets) + ';\n');
   }
 
   async function replaceAsync(text, pattern, replace) {
@@ -56,18 +77,23 @@
 
   function inspect(html) {
     const tags = Array.from(html.matchAll(tokens));
-    const root = tags.find(m => /^<html\b/i.test(m[0]))?.[0] || '';
+    const rootTag = tags.find(m => /^<html\b/i.test(m[0]));
+    if (!rootTag) throw new Error('找不到 HTML 根标签');
+    const root = rootTag[0];
     const script = tags.find(m => m[1]?.toLowerCase() === 'script' && /(?:^|\/)runtime\.js(?:[?#]|$)/.test(attr(m[2], 'src') || ''));
     if (!script) throw new Error('找不到分文件版的 Knight runtime.js');
     const theme = tags.find(m => /^<link\b/i.test(m[0]) && attr(m[0], 'id') === 'theme-link')?.[0];
     const themeNames = (attr(root, 'data-themes') || '').split(',').map(s => s.trim()).filter(s => /^[\w-]+$/.test(s));
     const fx = tags.find(m => m[1]?.toLowerCase() === 'script' && /(?:^|\/)fx-runtime\.js(?:[?#]|$)/.test(attr(m[2], 'src') || ''));
-    return { root, script, theme, themeNames, fx };
+    return { root, rootOffset: rootTag.index, script, theme, themeNames, fx };
   }
 
   async function pack(html, entry, read, mode = 'single') {
     const page = new URL(entry);
-    const { script, root, theme, themeNames, fx } = inspect(html);
+    const entryName = decodeURIComponent(page.pathname.split('/').pop());
+    const resourceName = entryName + '.export-assets.js';
+    const resourceHref = encodeURIComponent(resourceName);
+    const { script, root, rootOffset, theme, themeNames, fx } = inspect(html);
     const runtime = new URL(attr(script[2], 'src'), page);
     const runtimeBase = new URL('.', runtime);
     const records = new Map();
@@ -145,7 +171,13 @@
         const open = setAttr('<script' + m[2] + '>', 'src', await embed(src, page, 'js'));
         return (single && fx && token === fx[0] ? fxTags.join('\n') + '\n' : '') + open + m[3] + '</script>';
       }
-      if (single && /^<html\b/i.test(token)) return setAttr(token, 'data-knight-standalone', 'true');
+      if (/^<html\b/i.test(token)) {
+        if (single) {
+          const clean = token.replace(/\sdata-knight-export-assets\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, '');
+          return setAttr(clean, 'data-knight-standalone', 'true');
+        }
+        return setAttr(token, 'data-knight-export-assets', resourceHref);
+      }
       if (single && /^<\/head\s*>/i.test(token)) {
         return '<link rel="stylesheet" href="' + editorCSS + '">\n' +
           '<script type="application/json" id="knight-embedded-theme-urls">' + JSON.stringify(themeURLs) + '</script>\n' + token;
@@ -180,8 +212,18 @@
     });
 
     if (single) return encoder.encode(output);
+    const resources = resourceScript(page, records);
+    if (mode === 'prepare') {
+      const prepared = html.slice(0, rootOffset) + setAttr(root, 'data-knight-export-assets', resourceHref) +
+        html.slice(rootOffset + root.length);
+      return { html: prepared, resourceName, resources };
+    }
 
-    const paths = [{ url: page, bytes: encoder.encode(output) }, ...records.values()]
+    const paths = [
+      { url: page, bytes: encoder.encode(output) },
+      { url: new URL(resourceHref, page), bytes: resources },
+      ...records.values()
+    ]
       .filter(item => item.url.origin === page.origin);
     const pathParts = paths.map(item => decodeURIComponent(item.url.pathname).split('/').slice(1));
     let prefix = 0;
@@ -289,6 +331,7 @@
     const status = ui.querySelector('[role=status]');
     const buttons = [...panel.querySelectorAll('button')];
     let localSource;
+    let preparedAssets;
     let busy = false;
 
     function setOpen(open) {
@@ -333,6 +376,14 @@
 
     async function read(url) {
       if (url.protocol !== 'file:') return readNetwork(url);
+      if (preparedAssets) {
+        const key = relativeAssetPath(new URL(location.href), url);
+        if (!Object.hasOwn(preparedAssets, key)) {
+          throw new Error('导出资源缺少 ' + decodeURIComponent(url.pathname.split('/').pop()) + '。请重新准备导出资源。');
+        }
+        const payload = preparedAssets[key];
+        return Uint8Array.from(atob(payload), char => char.charCodeAt(0));
+      }
       const path = decodeURIComponent(url.pathname);
       const { directory, prefix } = localSource;
       const missing = () => new Error('无法读取 ' + path.split('/').pop() + '。请选择包含全部资源的文件夹。');
@@ -346,14 +397,40 @@
       }
     }
 
+    function loadPreparedAssets(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.setAttribute('data-knight-export-ui', '');
+        script.onload = () => {
+          const assets = window.KnightExportResources;
+          delete window.KnightExportResources;
+          script.remove();
+          if (assets && typeof assets === 'object') resolve(assets);
+          else reject(new Error('导出资源无效。请重新准备导出资源。'));
+        };
+        script.onerror = () => {
+          script.remove();
+          reject(new Error('缺少导出资源文件。请完整解压分文件 ZIP，或重新准备导出资源。'));
+        };
+        document.head.appendChild(script);
+      });
+    }
+
     for (const button of buttons) button.addEventListener('click', async () => {
       if (busy) return;
       busy = true;
       buttons.forEach(item => { item.disabled = true; });
       try {
-        if (location.protocol === 'file:' && !localSource) {
-          status.textContent = '请选择资源文件夹。导出只读取文件，并在本地打包。';
-          localSource = await chooseLocalSource();
+        if (location.protocol === 'file:' && !preparedAssets && !localSource) {
+          const resource = document.documentElement.getAttribute('data-knight-export-assets');
+          if (resource) {
+            status.textContent = '正在读取预备资源…';
+            preparedAssets = await loadPreparedAssets(resource);
+          } else {
+            status.textContent = '旧版演示需要选择资源文件夹。导出只读取文件，并在本地打包。';
+            localSource = await chooseLocalSource();
+          }
         }
         status.textContent = '正在打包…';
         const clone = document.documentElement.cloneNode(true);
