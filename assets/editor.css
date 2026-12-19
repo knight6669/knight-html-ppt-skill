@@ -358,6 +358,60 @@ body.knight-editor-active .knight-editor-selection.is-visible {
   display: block;
 }
 
+.knight-editor-object-actions {
+  position: fixed;
+  z-index: 10003;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--text-1, #15254a) 14%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface, #fff) 94%, transparent);
+  box-shadow: 0 4px 16px #15254a1c;
+}
+
+.knight-editor-object-actions[hidden],
+.knight-editor-object-actions button[hidden] { display: none; }
+
+.knight-editor-object-actions button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2, #465777);
+  cursor: pointer;
+}
+
+.knight-editor-object-actions button:hover {
+  color: var(--accent, #2059b8);
+  background: color-mix(in srgb, var(--accent, #2059b8) 10%, transparent);
+}
+
+.knight-editor-object-actions button.is-danger:hover {
+  color: var(--bad, #b4232b);
+  background: color-mix(in srgb, var(--bad, #b4232b) 10%, transparent);
+}
+
+.knight-editor-object-actions button:focus-visible {
+  outline: 2px solid var(--accent, #2059b8);
+  outline-offset: -1px;
+}
+
+.knight-editor-object-actions svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
 .knight-editor-handle {
   position: absolute;
   width: 10px;

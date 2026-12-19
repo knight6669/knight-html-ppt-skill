@@ -114,7 +114,7 @@
   const draftKey = 'knight-html-ppt-editor-draft:v1:' + location.pathname;
 
   const ui = buildUI();
-  document.body.append(ui.toolbar, ui.selection, ui.inspector, ui.hover, ui.svgInput, ui.toast, ui.modalBackdrop);
+  document.body.append(ui.toolbar, ui.selection, ui.actions, ui.inspector, ui.hover, ui.svgInput, ui.toast, ui.modalBackdrop);
 
   state.history = [captureSlides()];
   state.historyIndex = 0;
@@ -174,7 +174,6 @@
       '<button class="knight-editor-button" data-editor-align="left" type="button" title="左对齐">左</button>',
       '<button class="knight-editor-button" data-editor-align="center" type="button" title="居中">中</button>',
       '<button class="knight-editor-button" data-editor-align="right" type="button" title="右对齐">右</button>',
-      '<button class="knight-editor-button" data-editor-action="clone" type="button" title="复制一个独立文字对象" disabled>克隆</button>',
       '<span class="knight-editor-separator" aria-hidden="true"></span>',
       '<span class="knight-editor-status">按 V 进入编辑，Esc 退出</span>'
     ].join('');
@@ -187,6 +186,27 @@
       node.className = 'knight-editor-handle';
       node.setAttribute('data-handle', handle);
       selection.appendChild(node);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'knight-editor-object-actions knight-editor-ui';
+    actions.setAttribute('role', 'group');
+    actions.setAttribute('aria-label', '所选对象操作');
+    actions.setAttribute('data-wheel-ignore', 'true');
+    actions.hidden = true;
+    actions.innerHTML = [
+      '<button type="button" data-object-action="clone" aria-label="克隆文字" title="克隆文字（Ctrl+C）">',
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="1.7"/><path d="M12.5 4.5v-.3a1.7 1.7 0 0 0-1.7-1.7H4.2a1.7 1.7 0 0 0-1.7 1.7v6.6a1.7 1.7 0 0 0 1.7 1.7h.3"/></svg></button>',
+      '<button type="button" data-object-action="delete" class="is-danger" aria-label="删除对象" title="删除对象（Delete）">',
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5h13M8 5V3h4v2M5.5 5l.7 11.2a1 1 0 0 0 1 .8h5.6a1 1 0 0 0 1-.8L14.5 5M8.5 8.5v5m3-5v5"/></svg></button>'
+    ].join('');
+    actions.addEventListener('pointerdown', stopUIEvent);
+    actions.addEventListener('mousedown', stopUIEvent);
+    actions.addEventListener('click', event => {
+      const action = event.target.closest('button')?.dataset.objectAction;
+      if (action === 'clone') cloneText();
+      if (action === 'delete') deleteSelectedObject();
+      event.stopPropagation();
     });
 
     const toast = document.createElement('div');
@@ -249,10 +269,12 @@
     return {
       toolbar,
       selection,
+      actions,
       inspector,
       hover,
       svgInput,
-      cloneButton: toolbar.querySelector('[data-editor-action="clone"]'),
+      cloneButton: actions.querySelector('[data-object-action="clone"]'),
+      deleteButton: actions.querySelector('[data-object-action="delete"]'),
       toast,
       modalBackdrop,
       status: toolbar.querySelector('.knight-editor-status'),
@@ -366,6 +388,19 @@
       }
       event.stopPropagation();
       return;
+    }
+
+    if (!state.editingText && !event.altKey && !ui.modalBackdrop.classList.contains('is-open')) {
+      const clone = mod && !event.shiftKey && key.toLowerCase() === 'c' && canCloneText(state.selected);
+      const remove = !mod && !event.shiftKey && key === 'Delete' && canDeleteObject(state.selected);
+      if (clone || remove) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (clone) cloneText();
+        else deleteSelectedObject();
+        return;
+      }
     }
 
     if (!mod && !event.altKey && key === 'Enter' &&
@@ -538,11 +573,15 @@
   function isTextEditable(el) {
     return !!el && el.matches(TEXT_SELECTOR) &&
       (el.namespaceURI !== 'http://www.w3.org/2000/svg' || isSvgText(el)) &&
-      (el.hasAttribute('data-edit-text') || !!el.textContent.trim());
+      (el.hasAttribute('data-edit-text') || isTableCell(el) || !!el.textContent.trim());
   }
 
   function isSvgText(el) {
     return el.namespaceURI === 'http://www.w3.org/2000/svg' && el.localName === 'text';
+  }
+
+  function canCloneText(el) {
+    return isTextEditable(el) && !!el.textContent.trim();
   }
 
   function isTableCell(el) {
@@ -588,6 +627,7 @@
     state.selected = null;
     document.body.classList.remove('knight-editor-has-selection');
     ui.selection.classList.remove('is-visible');
+    ui.actions.hidden = true;
     ui.inspector.hidden = true;
     syncToolbarFromSelection();
   }
@@ -602,11 +642,13 @@
     const el = state.selected;
     if (!state.active || !el || !document.body.contains(el)) {
       ui.selection.classList.remove('is-visible');
+      ui.actions.hidden = true;
       return;
     }
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       ui.selection.classList.remove('is-visible');
+      ui.actions.hidden = true;
       return;
     }
     ui.selection.style.left = rect.left + 'px';
@@ -615,7 +657,32 @@
     ui.selection.style.height = rect.height + 'px';
     ui.selection.classList.add('is-visible');
     ui.selection.classList.toggle('is-cell', isTableCell(el));
+    syncObjectActions(el, rect);
     syncInspector(el);
+  }
+
+  function syncObjectActions(el, rect) {
+    const { actions, cloneButton, deleteButton } = ui;
+    cloneButton.hidden = !canCloneText(el);
+    deleteButton.hidden = !canDeleteObject(el);
+    const cell = isTableCell(el);
+    deleteButton.title = cell ? '清空单元格（Delete）' : '删除对象（Delete）';
+    deleteButton.setAttribute('aria-label', cell ? '清空单元格' : '删除对象');
+    actions.hidden = !!state.editingText || !!state.drag?.moved || (cloneButton.hidden && deleteButton.hidden);
+    if (actions.hidden) return;
+
+    const gap = 10;
+    const inset = 8;
+    const { offsetWidth: width, offsetHeight: height } = actions;
+    const fitsBeside = rect.right + gap + width <= innerWidth - inset;
+    const left = fitsBeside ? rect.right + gap : rect.right - width;
+    let top = rect.bottom - height;
+    if (!fitsBeside) {
+      const below = rect.bottom + gap;
+      top = below + height <= innerHeight - inset ? below : rect.top - height - gap;
+    }
+    actions.style.left = Math.max(inset, Math.min(left, innerWidth - width - inset)) + 'px';
+    actions.style.top = Math.max(inset, Math.min(top, innerHeight - height - inset)) + 'px';
   }
 
   function syncInspector(el) {
@@ -743,6 +810,7 @@
     document.removeEventListener('pointerup', onPointerUp, true);
     if (drag.moved) recordState();
     state.drag = null;
+    syncSelectionBox();
     event.preventDefault();
     event.stopPropagation();
   }
@@ -906,6 +974,7 @@
     finishTextEdit();
     hideHoverHint();
     state.editingText = el;
+    ui.actions.hidden = true;
     if (isSvgText(el)) {
       const rect = el.getBoundingClientRect();
       ui.svgInput.value = el.textContent;
@@ -1032,7 +1101,6 @@
     }
 
     const action = button.getAttribute('data-editor-action');
-    if (action === 'clone') cloneText();
     if (action === 'save') save();
     if (action === 'undo') undo();
     if (action === 'redo') redo();
@@ -1254,7 +1322,6 @@
   function syncToolbarFromSelection() {
     const el = state.selected;
     const has = !!el;
-    ui.cloneButton.disabled = !isTextEditable(el);
     ui.toolbar.querySelectorAll('[data-editor-command], [data-editor-align], .knight-editor-font-size, .knight-editor-line-height, .knight-editor-color-button, .knight-editor-color')
       .forEach(control => { control.disabled = !has; });
     if (!has) {
@@ -1277,7 +1344,7 @@
 
   function cloneText() {
     const el = state.selected;
-    if (!isTextEditable(el)) return;
+    if (!canCloneText(el)) return;
     finishTextEdit();
     let clone;
     if (isSvgText(el)) {
@@ -1310,6 +1377,26 @@
     scrubTransient(clone);
     selectElement(clone);
     markDirty();
+    recordState();
+    showToast('已克隆文字');
+  }
+
+  function canDeleteObject(el) {
+    return !!el && el.isConnected && !isExcluded(el) && !!el.closest('.slide.is-active');
+  }
+
+  function deleteSelectedObject() {
+    const el = state.selected;
+    if (!canDeleteObject(el)) return;
+    clearSelection();
+    if (isTableCell(el)) {
+      el.replaceChildren();
+      showToast('已清空单元格，可撤销');
+    } else {
+      findFlowPlaceholder(el)?.remove();
+      el.remove();
+      showToast('已删除对象，可撤销');
+    }
     recordState();
   }
 

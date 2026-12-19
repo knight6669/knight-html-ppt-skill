@@ -124,6 +124,30 @@ async function main() {
   await page.click('#lede');
   assert(await page.evaluate(() => document.querySelector('#lede').hasAttribute('data-knight-edit-selected')), 'click should select lede text');
 
+  const primaryKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const clonedText = page.locator('.deck > .slide.is-active > [data-edit-text]');
+  const actions = page.getByRole('group', { name: '所选对象操作' });
+  assert(await actions.isVisible(), 'selected text should show contextual actions');
+  assert(await page.locator('.knight-editor-toolbar [data-editor-action="clone"]').count() === 0, 'clone should be outside the toolbar');
+  await actions.getByRole('button', { name: '克隆文字' }).click();
+  assert(await clonedText.count() === 1, 'click should clone text as a separate object');
+  await actions.getByRole('button', { name: '删除对象' }).click();
+  assert(await clonedText.count() === 0, 'delete button should remove the selected clone');
+  await page.keyboard.press(primaryKey + '+z');
+  assert(await clonedText.count() === 1, 'undo should restore the deleted object');
+  await page.keyboard.press(primaryKey + '+Shift+z');
+  assert(await clonedText.count() === 0, 'redo should remove the object again');
+  await page.click('#lede');
+  await page.keyboard.press(primaryKey + '+c');
+  assert(await clonedText.count() === 1, 'copy shortcut should clone a selected text object');
+  await page.keyboard.press('Delete');
+  assert(await clonedText.count() === 0, 'Delete should remove the selected clone');
+  await page.dblclick('#lede');
+  assert(!await actions.isVisible(), 'object actions should hide while editing text');
+  await page.keyboard.press(primaryKey + '+c');
+  assert(await clonedText.count() === 0, 'copy shortcut should stay native while editing text');
+  await page.keyboard.press('Escape');
+
   await page.locator('#custom-panel').click({ position: { x: 5, y: 5 } });
   assert(await page.evaluate(() => document.querySelector('#custom-panel').hasAttribute('data-knight-edit-selected')), 'clicking group padding should select custom editable group');
   await page.dblclick('#group-bold');
