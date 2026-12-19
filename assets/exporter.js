@@ -288,8 +288,7 @@
     const panel = ui.querySelector('.knight-export-panel');
     const status = ui.querySelector('[role=status]');
     const buttons = [...panel.querySelectorAll('button')];
-    let localFiles;
-    let selectedBase;
+    let localSource;
     let busy = false;
 
     function setOpen(open) {
@@ -309,37 +308,42 @@
       event.stopPropagation();
     });
 
-    function chooseFiles() {
-      return new Promise((resolve, reject) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.webkitdirectory = true;
-        input.hidden = true;
-        ui.append(input);
-        input.addEventListener('cancel', () => { input.remove(); resolve(false); }, { once: true });
-        input.addEventListener('change', () => {
-          const files = new Map(Array.from(input.files, f => [f.webkitRelativePath, f]));
-          const current = decodeURIComponent(location.pathname);
-          const entry = [...files.keys()].find(name => current.endsWith('/' + name));
-          input.remove();
-          if (!entry) {
-            reject(new Error('请选择包含当前 HTML 和资源的文件夹。'));
-            return;
-          }
-          localFiles = files;
-          selectedBase = current.slice(0, -entry.length);
-          resolve(true);
-        }, { once: true });
-        input.click();
-      });
+    async function getLocalFile(directory, parts) {
+      for (const name of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(name);
+      return directory.getFileHandle(parts[parts.length - 1]);
+    }
+
+    async function chooseLocalSource() {
+      if (typeof window.showDirectoryPicker !== 'function') {
+        throw new Error('此浏览器无法读取本地资源。请用 Edge、Chrome 或命令行导出。');
+      }
+      const directory = await window.showDirectoryPicker({ id: 'knight-deck-resources', mode: 'read' });
+      const parts = decodeURIComponent(location.pathname).split('/');
+      for (let i = parts.length - 2; i > 0; i--) {
+        if (parts[i] !== directory.name) continue;
+        try {
+          await getLocalFile(directory, parts.slice(i + 1));
+          return { directory, prefix: parts.slice(0, i + 1).join('/') + '/' };
+        } catch (error) {
+          if (error.name !== 'NotFoundError' && error.name !== 'TypeMismatchError') throw error;
+        }
+      }
+      throw new Error('请选择包含当前 HTML 和资源的文件夹。');
     }
 
     async function read(url) {
       if (url.protocol !== 'file:') return readNetwork(url);
-      const relative = decodeURIComponent(url.pathname);
-      const file = relative.startsWith(selectedBase) && localFiles.get(relative.slice(selectedBase.length));
-      if (!file) throw new Error('找不到 ' + url.pathname.split('/').pop() + '，请选择包含全部资源的上一级文件夹。');
-      return new Uint8Array(await file.arrayBuffer());
+      const path = decodeURIComponent(url.pathname);
+      const { directory, prefix } = localSource;
+      const missing = () => new Error('无法读取 ' + path.split('/').pop() + '。请选择包含全部资源的文件夹。');
+      if (!path.startsWith(prefix)) throw missing();
+      try {
+        const handle = await getLocalFile(directory, path.slice(prefix.length).split('/'));
+        return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      } catch (error) {
+        if (error.name === 'NotFoundError' || error.name === 'TypeMismatchError') throw missing();
+        throw error;
+      }
     }
 
     for (const button of buttons) button.addEventListener('click', async () => {
@@ -347,12 +351,9 @@
       busy = true;
       buttons.forEach(item => { item.disabled = true; });
       try {
-        if (location.protocol === 'file:' && !localFiles) {
-          status.textContent = '请选择包含 HTML 和资源的文件夹。';
-          if (!await chooseFiles()) {
-            status.textContent = '';
-            return;
-          }
+        if (location.protocol === 'file:' && !localSource) {
+          status.textContent = '请选择资源文件夹。导出只读取文件，并在本地打包。';
+          localSource = await chooseLocalSource();
         }
         status.textContent = '正在打包…';
         const clone = document.documentElement.cloneNode(true);
@@ -374,8 +375,11 @@
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         status.textContent = '已生成下载';
       } catch (error) {
-        localFiles = null;
-        status.textContent = error.message || '导出失败';
+        localSource = null;
+        if (error.name === 'AbortError') status.textContent = '已取消导出';
+        else if (error.name === 'SecurityError' || error.name === 'NotAllowedError') {
+          status.textContent = '浏览器未授权读取资源。请重新选择文件夹，或使用命令行导出。';
+        } else status.textContent = error.message || '导出失败';
       } finally {
         busy = false;
         buttons.forEach(item => { item.disabled = false; });
