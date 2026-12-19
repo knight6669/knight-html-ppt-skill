@@ -48,9 +48,10 @@ New decks should ship with interactive editing enabled by default:
   turn pages when the user is not typing in text or using editor UI. Inside
   `contenteditable`, Arrow keys and Backspace must remain normal text-editing
   operations and must not trigger deck navigation.
-- Save and Ctrl+S download the edited deck as a standalone HTML file. The
-  browser's download settings determine where it goes. Run `prepare` on
-  source decks to make local saving work without choosing a resource folder.
+- Save and Ctrl+S preserve the source format. Local split decks can write back
+  to the original HTML after the user grants file access. On browsers without
+  file write support, download the HTML with its original asset references so
+  it can be placed alongside the source. Standalone decks download a self-contained copy.
 - Do not load the editor in preview, presenter, or print contexts. Use
   `data-edit-lock="true"` for decorative or runtime-owned elements that should
   never be selected.
@@ -247,8 +248,7 @@ Only after those are clear, scaffold the deck and start writing.
 - **Interactive editing support.** Normal generated decks should allow V to enter
   edit mode. The editor supports selecting common text/cards/images, dragging,
   resizing, text editing, font size, color, bold/unbold, alignment, undo/redo, local
-  draft restore, and saving HTML. Save and Ctrl+S download a standalone copy
-  with `-edited` appended to the current file name.
+  draft restore, and saving HTML. Save and Ctrl+S preserve the source format.
   When editing text, a selected text range plus toolbar B or Ctrl+B should toggle
   inline `<strong>` only for that range; outside text editing, Ctrl+B toggles
   bold for the whole selected element.
@@ -447,7 +447,7 @@ Before handing off a finished HTML deck:
   slides while keeping the cooldown short enough to feel responsive.
 - Verify V-key edit mode: toolbar appears, click selects a common element,
   drag/resize work, double-click edits text, Ctrl+Z/Ctrl+Y undo/redo, Esc prompts
-  to save dirty changes, Ctrl+S downloads the standalone HTML directly,
+  to save dirty changes, Ctrl+S retains local asset references when saving a split deck,
   and saved HTML does not contain editor UI or transient selection attributes.
 - Verify edit-mode navigation isolation: after pressing `V`, with focus on the
   slide canvas rather than text/editor UI, ArrowRight and mouse wheel must still
@@ -564,7 +564,7 @@ A                                       cycle demo animation on current slide
 V                                       interactive edit mode
 Ctrl+B                                  toggle bold; in text editing, only affects selected text
 Ctrl+Z / Ctrl+Y                         undo / redo in edit mode
-Ctrl+S                                  download edited HTML in edit mode
+Ctrl+S                                  save edited HTML in its original format
 Esc in edit mode                        prompt to save, discard, or continue editing
 #/N in URL                              deep-link to slide N
 Esc                                     close all overlays

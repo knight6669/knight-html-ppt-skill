@@ -112,6 +112,11 @@
   ];
 
   const draftKey = 'knight-html-ppt-editor-draft:v1:' + location.pathname;
+  const sourceName = decodeURIComponent(location.pathname.split('/').pop() || '');
+  const canWriteSource = location.protocol === 'file:' &&
+    !document.documentElement.hasAttribute('data-knight-standalone') &&
+    /\.html?$/i.test(sourceName) && typeof window.showOpenFilePicker === 'function';
+  let sourceHandle;
 
   const ui = buildUI();
   document.body.append(ui.toolbar, ui.selection, ui.actions, ui.inspector, ui.hover, ui.svgInput, ui.toast, ui.modalBackdrop);
@@ -120,6 +125,11 @@
   state.historyIndex = 0;
   updateToolbarState();
   maybeOfferDraftRestore();
+  if (canWriteSource) {
+    accessSourceHandle().then(handle => {
+      if (!state.saving && !sourceHandle && handle?.name === sourceName) sourceHandle = handle;
+    });
+  }
 
   window.KnightDeckEditor = {
     enter,
@@ -247,7 +257,7 @@
     modalBackdrop.innerHTML = [
       '<div class="knight-editor-modal" role="dialog" aria-modal="true" aria-labelledby="knight-editor-exit-title">',
       '<h2 id="knight-editor-exit-title">保存本次编辑？</h2>',
-      '<p>当前页面有未保存修改。保存会下载一份包含修改的单文件 HTML。</p>',
+      '<p>当前页面有未保存修改。保存将保留演示的原有文件格式。</p>',
       '<div class="knight-editor-modal-actions">',
       '<button class="knight-editor-button" data-modal-action="discard" type="button">不保存</button>',
       '<button class="knight-editor-button" data-modal-action="cancel" type="button">继续编辑</button>',
@@ -517,7 +527,8 @@
     }
     if (action === 'save') {
       const result = await save();
-      if (result.method !== 'download' || state.dirty) {
+      if (result.pending) return;
+      if (!result.method || state.dirty) {
         closeModal(false);
         return;
       }
@@ -1661,26 +1672,96 @@
     finishTextEdit();
     state.saving = true;
     const revision = state.editRevision;
-    setStatus('正在生成 HTML…');
+    setStatus('正在保存 HTML…');
     try {
       const html = serializeDocument();
-      let payload = html;
-      if (!document.documentElement.hasAttribute('data-knight-standalone')) {
-        const exporter = window.KnightDeckExport || await window.KnightDeckExportReady;
-        if (!exporter) throw new Error('导出组件未加载，请刷新后重试。');
-        payload = await exporter.buildHTML(html);
+      let method;
+      let message;
+      if (canWriteSource) {
+        await writeSourceHtml(html);
+        method = 'file';
+        message = '已保存到 ' + sourceName;
+      } else {
+        downloadHtml(html, suggestedFileName());
+        method = 'download';
+        message = document.documentElement.hasAttribute('data-knight-standalone')
+          ? '已下载修改后的 HTML'
+          : '已下载修改后的 HTML，请放回原文件夹使用';
       }
-      downloadHtml(payload, suggestedFileName());
-      if (state.editRevision === revision) afterSave('已下载修改后的 HTML');
-      else showToast('已下载刚才的版本，之后的修改待保存');
-      return { method: 'download' };
+      if (state.editRevision === revision) afterSave(message);
+      else showToast('已保存刚才的版本，之后的修改待保存');
+      return { method };
     } catch (error) {
       if (state.dirty) saveDraft();
       setStatus(state.dirty ? '有未保存修改' : '保存失败', 'dirty');
-      showToast(error.message || '无法生成 HTML，请重试');
+      if (error.name === 'NotFoundError') sourceHandle = null;
+      const message = error.name === 'AbortError' ? '已取消保存，修改仍在当前页面' :
+        error.name === 'NotAllowedError' ? '未授权写入，修改仍在当前页面' :
+        error.message || '无法保存 HTML，请重试';
+      showToast(message);
       return { failed: true };
     } finally {
       state.saving = false;
+    }
+  }
+
+  async function writeSourceHtml(html) {
+    let handle = sourceHandle;
+    if (!handle) {
+      showToast('请选择当前打开的 ' + sourceName);
+      [handle] = await window.showOpenFilePicker({
+        id: 'knight-deck-source',
+        types: [{ description: 'HTML 演示文稿', accept: { 'text/html': ['.html', '.htm'] } }]
+      });
+    }
+    if (!handle || handle.name !== sourceName) {
+      throw new Error('请选择当前打开的 ' + sourceName);
+    }
+    const original = document.createElement('template');
+    original.innerHTML = await (await handle.getFile()).text();
+    const title = original.content.querySelector('title')?.textContent.trim() || '';
+    const currentTitle = document.querySelector('title')?.textContent.trim() || '';
+    const originalDeck = original.content.querySelector('.deck');
+    if (!originalDeck || title !== currentTitle ||
+        originalDeck.querySelectorAll('.slide').length !== deck.querySelectorAll('.slide').length) {
+      sourceHandle = null;
+      throw new Error('所选文件与当前演示不匹配，请选择原 HTML 文件');
+    }
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(html);
+      await writable.close();
+    } catch (error) {
+      try { await writable.abort(); } catch (abortError) {}
+      throw error;
+    }
+    if (sourceHandle !== handle) {
+      sourceHandle = handle;
+      accessSourceHandle(handle);
+    }
+  }
+
+  async function accessSourceHandle(handle) {
+    try {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('knight-html-ppt-source-files', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('handles');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = request.onblocked = () => reject(request.error);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const transaction = db.transaction('handles', handle ? 'readwrite' : 'readonly');
+          const store = transaction.objectStore('handles');
+          const request = handle ? store.put(handle, location.pathname) : store.get(location.pathname);
+          transaction.oncomplete = () => resolve(handle ? null : request.result);
+          transaction.onabort = () => reject(transaction.error);
+        });
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      return null;
     }
   }
 
