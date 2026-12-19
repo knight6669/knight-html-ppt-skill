@@ -108,12 +108,14 @@ Each card is **draggable by its header** and **resizable by the bottom-right cor
 
 **Why the previews are pixel-perfect**: each preview is an `<iframe>` that loads the actual deck HTML with a `?preview=N` query param; `runtime.js` detects this and renders only slide N with no chrome. So the preview uses the **same CSS, theme, fonts, and viewport as the audience view** — colors and layout are guaranteed identical.
 
-**Smooth navigation**: on slide change, the presenter window sends `postMessage({type:'preview-goto', idx:N})` to each iframe. The iframe just toggles `.is-active` between slides — **no reload, no flicker**. The two windows also stay in sync via `BroadcastChannel`.
+**Smooth navigation**: on slide change, the presenter window sends `postMessage({type:'preview-goto', idx:N})` to each iframe. The iframe just toggles `.is-active` between slides — **no reload, no flicker**. The S-key popup and its opener send updates directly to each other, with `BroadcastChannel` available when no paired window is open.
 
 Only `presenter-mode-reveal` is designed from the ground up around the feature with proper example 逐字稿 on every slide.
 
 Keyboard in presenter window: `← →` navigate (syncs audience) · `R` reset timer · `Esc` close popup.
 Keyboard in audience window: `S` open presenter · `T` cycle theme · `← →` navigate (syncs presenter) · `F` fullscreen · `O` overview · `E` left-side thumbnail navigator.
+
+Move the mouse over CURRENT to point at the same spot in the presenter preview and audience slide. The laser hides when the mouse leaves the preview, the slide changes, or the presenter window closes. The speaker script follows the active slide and remains editable.
 
 ## Before you author anything — ALWAYS ask or recommend
 

@@ -20,6 +20,27 @@
 
   const runtimeScript = document.currentScript;
 
+  function createPresenterLaser(size) {
+    const dot = document.createElement('div');
+    dot.setAttribute('aria-hidden', 'true');
+    dot.setAttribute('data-knight-editor-asset', 'presenter-laser');
+    Object.assign(dot.style, {
+      position: 'fixed', top: '0', left: '0', zIndex: '2147483647',
+      width: size + 'px', height: size + 'px', borderRadius: '50%',
+      border: '1px solid #ff354f',
+      background: 'radial-gradient(circle, #fff 0 22%, #ffb2bb 34%, #ff3150 66%, #c70a32 100%)',
+      boxShadow: '0 0 0 2px #ff31504d, 0 0 13px 3px #ff214b99',
+      pointerEvents: 'none'
+    });
+    return {
+      show(x, y) {
+        dot.style.transform = 'translate3d(' + (x - size / 2) + 'px,' + (y - size / 2) + 'px,0)';
+        if (!dot.isConnected) document.body.appendChild(dot);
+      },
+      hide() { dot.remove(); }
+    };
+  }
+
   const ANIMS = ['fade-up','fade-down','fade-left','fade-right','rise-in','drop-in',
     'zoom-pop','blur-in','glitch-in','typewriter','neon-glow','shimmer-sweep',
     'gradient-flow','stagger-list','counter-up','path-draw','parallax-tilt',
@@ -157,7 +178,17 @@
 
     /* ===== Preview-only mode: show one slide, hide everything else ===== */
     if (isPreviewMode) {
+      let previewSlideIdx = previewOnlyIdx;
+      function reportLaserBounds() {
+        const rect = slides[previewSlideIdx].getBoundingClientRect();
+        window.parent.postMessage({
+          type: 'preview-laser-bounds', idx: previewSlideIdx,
+          left: rect.left / innerWidth, top: rect.top / innerHeight,
+          width: rect.width / innerWidth, height: rect.height / innerHeight
+        }, '*');
+      }
       function showSlide(i) {
+        previewSlideIdx = i;
         slides.forEach((s, j) => {
           const active = (j === i);
           s.classList.toggle('is-active', active);
@@ -168,7 +199,9 @@
             s.style.pointerEvents = 'auto';
           }
         });
+        reportLaserBounds();
       }
+      window.addEventListener('resize', reportLaserBounds);
       showSlide(previewOnlyIdx);
       finalizeCounters(slides[previewOnlyIdx]);
       /* Hide chrome that the presenter shouldn't see in preview */
@@ -1218,6 +1251,7 @@
     /* ===== navigation ===== */
     function go(n, fromRemote){
       n = Math.max(0, Math.min(total-1, n));
+      if (n !== idx) hideAudienceLaser();
       slides.forEach((s,i) => {
         s.classList.toggle('is-active', i===n);
         s.classList.toggle('is-prev', i<n);
@@ -1251,35 +1285,40 @@
       animateCounters(slides[n]);
 
       // Broadcast to other window (audience ↔ presenter)
-      if (!fromRemote && bc) {
-        bc.postMessage({ type: 'go', idx: n });
-      }
+      if (!fromRemote) sendToPresenter({ type: 'go', idx: n });
     }
 
     /* ===== listen for remote navigation / theme changes ===== */
-    if (bc) {
-      bc.onmessage = function(e) {
-        if (!e.data) return;
-        if (e.data.type === 'go' && typeof e.data.idx === 'number') {
-          go(e.data.idx, true);
-        } else if (e.data.type === 'theme' && e.data.name) {
-          /* Sync theme across windows */
-          const i = themes.indexOf(e.data.name);
-          if (i >= 0) themeIdx = i;
-          applyTheme(e.data.name);
-        } else if (e.data.type === 'notes-update' && typeof e.data.idx === 'number') {
-          const slide = slides[e.data.idx];
-          if (!slide) return;
-          let note = slide.querySelector('.notes, aside.notes, .speaker-notes');
-          if (!note) {
-            note = document.createElement('aside');
-            note.className = 'notes';
-            slide.appendChild(note);
-          }
-          note.innerHTML = e.data.html || '';
-          if (e.data.idx === idx) notes.innerHTML = note.innerHTML;
+    function receivePresenterSync(e) {
+      if (!e.data) return;
+      if (e.data.type === 'go' && Number.isInteger(e.data.idx)) {
+        go(e.data.idx, true);
+      } else if (e.data.type === 'theme' && e.data.name) {
+        /* Sync theme across windows */
+        const i = themes.indexOf(e.data.name);
+        if (i >= 0) themeIdx = i;
+        applyTheme(e.data.name);
+      } else if (e.data.type === 'notes-update' && typeof e.data.idx === 'number') {
+        const slide = slides[e.data.idx];
+        if (!slide) return;
+        let note = slide.querySelector('.notes, aside.notes, .speaker-notes');
+        if (!note) {
+          note = document.createElement('aside');
+          note.className = 'notes';
+          slide.appendChild(note);
         }
-      };
+        note.innerHTML = e.data.html || '';
+        if (e.data.idx === idx) notes.innerHTML = note.innerHTML;
+      }
+    }
+    if (bc) bc.onmessage = receivePresenterSync;
+
+    function sendToPresenter(data) {
+      if (presenterWin && !presenterWin.closed) {
+        presenterWin.postMessage({ presenterSync: CHANNEL_NAME, data }, '*');
+      } else if (bc) {
+        bc.postMessage(data);
+      }
     }
 
     function toggleNotes(force){ notes.classList.toggle('open', force!==undefined?force:!notes.classList.contains('open')); }
@@ -1354,6 +1393,34 @@
      * Two windows sync via BroadcastChannel.
      */
     let presenterWin = null;
+    let audienceLaser = null;
+    let laserTimeout = 0;
+
+    function hideAudienceLaser() {
+      clearTimeout(laserTimeout);
+      if (audienceLaser) audienceLaser.hide();
+    }
+
+    window.addEventListener('message', function(e) {
+      const point = e.data;
+      if (!presenterWin || e.source !== presenterWin || !point) return;
+      if (point.presenterSync === CHANNEL_NAME) {
+        receivePresenterSync(point);
+        return;
+      }
+      if (point.type !== 'knight-presenter-laser' || point.channel !== CHANNEL_NAME) return;
+      if (point.hide) {
+        hideAudienceLaser();
+        return;
+      }
+      if (point.idx !== idx || ![point.x, point.y].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return;
+      const rect = slides[idx].getBoundingClientRect();
+      if (!audienceLaser) audienceLaser = createPresenterLaser(12);
+      audienceLaser.show(rect.left + rect.width * point.x, rect.top + rect.height * point.y);
+      clearTimeout(laserTimeout);
+      laserTimeout = setTimeout(hideAudienceLaser, 1000);
+    });
+    window.addEventListener('beforeprint', hideAudienceLaser);
 
     function presenterWindowStorageKey() {
       return 'html-ppt-presenter-window:v2:' + location.pathname;
@@ -1378,7 +1445,7 @@
     function openPresenterWindow() {
       if (presenterWin && !presenterWin.closed) {
         presenterWin.focus();
-        if (bc) bc.postMessage({ type: 'go', idx: idx });
+        sendToPresenter({ type: 'go', idx: idx });
         return;
       }
 
@@ -1664,6 +1731,7 @@
 
 <div class="hint-bar">
   <span><kbd>← →</kbd> 翻页</span>
+  <span>在 CURRENT 上移动鼠标可指示大屏</span>
   <span><kbd>R</kbd> 重置计时</span>
   <span><kbd>Esc</kbd> 关闭</span>
   <span style="color:#6e7681">拖动卡片头部移动 · 拖动右下角调整大小</span>
@@ -1725,7 +1793,7 @@
     if (slideMeta[idx]) slideMeta[idx].notes = html;
     notesBody.classList.toggle('is-empty', !html);
     try { localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(editedNotes)); } catch(e) {}
-    if (bc) bc.postMessage({ type: 'notes-update', idx: idx, html: html });
+    sendToAudience({ type: 'notes-update', idx: idx, html: html });
     setNotesStatus('saved', 'is-saved');
   }
   function scheduleNotesSave() {
@@ -2001,8 +2069,69 @@
    */
   var iframeReady = { cur: false, nxt: false };
   var currentTheme = ${themeJSON};
+  var laser = (${createPresenterLaser.toString()})(10);
+  var laserSurface = iframeCur.parentElement;
+  var laserBounds = null;
+  var laserPoint = null;
+  var laserFrame = 0;
+  var laserHeartbeat = 0;
+
+  function postLaser(point) {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage(Object.assign({
+        type: 'knight-presenter-laser', channel: ${channelJSON}
+      }, point), '*');
+    }
+  }
+  function hidePresenterLaser() {
+    if (!laserPoint) return;
+    laserPoint = null;
+    cancelAnimationFrame(laserFrame);
+    laserFrame = 0;
+    clearInterval(laserHeartbeat);
+    laserHeartbeat = 0;
+    laserSurface.style.cursor = '';
+    laser.hide();
+    postLaser({ hide: true });
+  }
+  laserSurface.addEventListener('pointermove', function(e) {
+    if (!laserBounds || laserBounds.idx !== idx || e.pointerType === 'touch' ||
+        document.body.classList.contains('is-dragging-card')) {
+      hidePresenterLaser();
+      return;
+    }
+    var frame = iframeCur.getBoundingClientRect();
+    var x = ((e.clientX - frame.left) / frame.width - laserBounds.left) / laserBounds.width;
+    var y = ((e.clientY - frame.top) / frame.height - laserBounds.top) / laserBounds.height;
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+      hidePresenterLaser();
+      return;
+    }
+    laserPoint = { idx: idx, x: x, y: y };
+    laserSurface.style.cursor = 'none';
+    laser.show(e.clientX, e.clientY);
+    if (!laserFrame) laserFrame = requestAnimationFrame(function() {
+      laserFrame = 0;
+      if (laserPoint) postLaser(laserPoint);
+    });
+    if (!laserHeartbeat) laserHeartbeat = setInterval(function() {
+      if (laserPoint) postLaser(laserPoint);
+    }, 300);
+  });
+  laserSurface.addEventListener('pointerleave', hidePresenterLaser);
+  laserSurface.addEventListener('pointercancel', hidePresenterLaser);
+  window.addEventListener('blur', hidePresenterLaser);
+  window.addEventListener('pagehide', hidePresenterLaser);
+  window.addEventListener('resize', hidePresenterLaser);
+  if (window.ResizeObserver) new ResizeObserver(hidePresenterLaser).observe(laserSurface);
+
   window.addEventListener('message', function(e) {
-    if (!e.data || e.data.type !== 'preview-ready') return;
+    if (!e.data) return;
+    if (e.source === iframeCur.contentWindow && e.data.type === 'preview-laser-bounds') {
+      laserBounds = e.data;
+      return;
+    }
+    if (e.data.type !== 'preview-ready') return;
     var iframe = null;
     if (e.source === iframeCur.contentWindow) {
       iframeReady.cur = true;
@@ -2032,7 +2161,10 @@
    */
   function update(n) {
     n = Math.max(0, Math.min(total - 1, n));
-    if (n !== idx) saveCurrentNotes();
+    if (n !== idx) {
+      hidePresenterLaser();
+      saveCurrentNotes();
+    }
     idx = n;
 
     /* Current preview — postMessage (smooth) */
@@ -2075,25 +2207,35 @@
   }, 1000);
   function resetTimer(){ tStart = Date.now(); timerDisplay.textContent = '00:00'; }
 
-  /* ===== BroadcastChannel sync ===== */
-  if (bc) {
-    bc.onmessage = function(e){
-      if (!e.data) return;
-      if (e.data.type === 'go') update(e.data.idx);
-      else if (e.data.type === 'theme' && e.data.name) {
-        currentTheme = e.data.name;
-        /* Forward theme change to preview iframes */
-        [iframeCur, iframeNxt].forEach(function(iframe){
-          try {
-            iframe.contentWindow.postMessage({ type: 'preview-theme', name: e.data.name }, '*');
-          } catch(err) {}
-        });
-      }
-    };
+  /* The S-key popup uses its opener directly, including on local HTML files. */
+  function receiveAudienceSync(e) {
+    if (!e.data) return;
+    if (e.data.type === 'go' && Number.isInteger(e.data.idx)) update(e.data.idx);
+    else if (e.data.type === 'theme' && e.data.name) {
+      currentTheme = e.data.name;
+      /* Forward theme change to preview iframes */
+      [iframeCur, iframeNxt].forEach(function(iframe){
+        try {
+          iframe.contentWindow.postMessage({ type: 'preview-theme', name: e.data.name }, '*');
+        } catch(err) {}
+      });
+    }
+  }
+  if (bc) bc.onmessage = receiveAudienceSync;
+  window.addEventListener('message', function(e) {
+    if (window.opener && e.source === window.opener && e.data &&
+        e.data.presenterSync === ${channelJSON}) receiveAudienceSync(e.data);
+  });
+  function sendToAudience(data) {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ presenterSync: ${channelJSON}, data: data }, '*');
+    } else if (bc) {
+      bc.postMessage(data);
+    }
   }
   function go(n) {
     update(n);
-    if (bc) bc.postMessage({ type: 'go', idx: idx });
+    sendToAudience({ type: 'go', idx: idx });
   }
 
   /* ===== Mouse wheel on CURRENT preview to navigate ===== */
@@ -2244,7 +2386,7 @@
       const name = themes[themeIdx];
       applyTheme(name);
       /* Broadcast to other window (audience ↔ presenter) */
-      if (!fromRemote && bc) bc.postMessage({ type: 'theme', name: name });
+      if (!fromRemote) sendToPresenter({ type: 'theme', name: name });
     }
 
     // animation cycling on current slide
