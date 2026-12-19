@@ -80,24 +80,11 @@ async function main() {
 
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
-  await page.exposeFunction('readSourceFixture', () => fs.readFileSync(htmlPath, 'utf8'));
-  await page.exposeFunction('writeSourceFixture', html => fs.writeFileSync(htmlPath, html, 'utf8'));
   await page.addInitScript(() => {
     window.__savePickerCount = 0;
-    window.__writeCount = 0;
-    window.showOpenFilePicker = async () => {
+    window.showSaveFilePicker = window.showDirectoryPicker = () => {
       window.__savePickerCount++;
-      return [{
-        name: 'index.html',
-        getFile: async () => new File([await window.readSourceFixture()], 'index.html'),
-        createWritable: async () => {
-          let pending;
-          return {
-            write: async html => { pending = html; },
-            close: async () => { await window.writeSourceFixture(pending); window.__writeCount++; }
-          };
-        }
-      }];
+      throw new Error('Saving must not request a picker');
     };
   });
 
@@ -411,12 +398,13 @@ async function main() {
     style.textContent = '.page-navigator{display:block}';
     document.head.appendChild(style);
   });
-  const result = await page.evaluate(() => window.KnightDeckEditor.save());
-  assert(result.method === 'file', 'saving a local split deck should update the original HTML');
-  const saved = fs.readFileSync(htmlPath, 'utf8');
-  assert(!saved.includes('data-knight-standalone='), 'saving should preserve the split deck format');
-  assert(saved.includes('src="' + runtimeUrl + '"'), 'saving should preserve the original script reference');
-  assert(saved.includes('href="' + baseUrl + '"'), 'saving should preserve the original stylesheet reference');
+  const [first] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => window.KnightDeckEditor.save())
+  ]);
+  const saved = fs.readFileSync(await first.path(), 'utf8');
+  assert(first.suggestedFilename() === 'index-edited.html', 'saved name should follow the current document name');
+  assert(saved.includes('data-knight-standalone="true"'), 'saved HTML should be self-contained');
   assert(saved.includes('编辑后的说明'), 'saved HTML should include edited text');
   assert(saved.includes('第二行') && saved.includes('<br>') && saved.includes('line-height: 1.6'), 'saved HTML should preserve line breaks and line spacing');
   assert(saved.includes('data-knight-flow-placeholder-for'), 'saved HTML should keep invisible flow placeholders for moved flow elements');
@@ -427,61 +415,12 @@ async function main() {
   await page.click('#title');
   await page.fill('.knight-editor-font-size', '48');
   await page.dispatchEvent('.knight-editor-font-size', 'change');
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+S' : 'Control+S');
-  await page.waitForFunction(() => window.__writeCount === 2);
-  assert(await page.evaluate(() => window.__savePickerCount) === 1, 'the second save should reuse the source file handle');
-  assert(fs.readFileSync(htmlPath, 'utf8').includes('font-size: 48px'), 'Ctrl+S should update the same HTML file');
-
-  await page.addInitScript(() => {
-    let granted = false;
-    window.__permissionRequests = 0;
-    const source = {
-      name: 'index.html',
-      queryPermission: async () => granted ? 'granted' : 'prompt',
-      requestPermission: async ({ mode }) => {
-        if (mode !== 'readwrite') throw new Error('Restore should request read and write permission');
-        window.__permissionRequests++;
-        granted = true;
-        return 'granted';
-      },
-      getFile: async () => {
-        if (!granted) throw new DOMException('Permission must be renewed first', 'NotAllowedError');
-        return new File([await window.readSourceFixture()], 'index.html');
-      },
-      createWritable: async () => {
-        let pending;
-        return {
-          write: async html => { pending = html; },
-          close: async () => { await window.writeSourceFixture(pending); window.__writeCount++; }
-        };
-      }
-    };
-    const open = indexedDB.open.bind(indexedDB);
-    indexedDB.open = (name, version) => {
-      if (name !== 'knight-html-ppt-source-files') return open(name, version);
-      const request = { result: {
-        close() {},
-        transaction() {
-          const transaction = {
-            objectStore: () => ({ get: () => ({ result: source }) })
-          };
-          window.__finishHandleLookup = () => transaction.oncomplete();
-          return transaction;
-        }
-      }};
-      queueMicrotask(() => request.onsuccess());
-      return request;
-    };
-  });
-  await page.reload();
-  await page.waitForFunction(() => window.KnightDeckEditor && window.__finishHandleLookup);
-  await page.keyboard.press('v');
-  await page.keyboard.press(primaryKey + '+s');
-  assert(await page.evaluate(() => window.__savePickerCount) === 0, 'Save should wait for the saved handle to load');
-  await page.evaluate(() => window.__finishHandleLookup());
-  await page.waitForFunction(() => window.__writeCount === 1);
-  assert(await page.evaluate(() => window.__permissionRequests) === 1, 'Save should renew access to the known file');
-  assert(await page.evaluate(() => window.__savePickerCount) === 0, 'restoring permission should not require a new file selection');
+  const [second] = await Promise.all([
+    page.waitForEvent('download'),
+    page.keyboard.press(process.platform === 'darwin' ? 'Meta+S' : 'Control+S')
+  ]);
+  assert(second.suggestedFilename() === 'index-edited.html', 'Ctrl+S should directly download an edited copy');
+  assert(await page.evaluate(() => window.__savePickerCount) === 0, 'neither save should open a picker');
 
   await browser.close();
   fs.rmSync(tmp, { recursive: true, force: true });
